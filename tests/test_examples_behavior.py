@@ -269,26 +269,48 @@ COLLECTION_UNTIL_INSTANCE_EDIT: list[Sent] = [
 ]
 
 
+def _route_collection_until_wantlist(
+    router: MockRouter, wants: list[dict[str, Any]]
+) -> None:
+    """Route examples/collection.py up to its wantlist listing, which yields *wants*."""
+    _route_collection_until_instance_edit(router)
+    router.post(INSTANCE).respond(204)
+    router.get(f"{COLLECTION_USER}/collection/fields").respond(
+        200, json={"fields": [make_collection_field(id=1, name="Notes")]}
+    )
+    router.post(f"{INSTANCE}/fields/1").respond(204)
+    router.delete(INSTANCE).respond(204)
+    router.get(f"{COLLECTION_USER}/collection/value").respond(
+        200, json=make_collection_value()
+    )
+    router.get(f"{COLLECTION_USER}/collection/releases/352665").respond(
+        200, json=make_paginated_response("releases", [_collection_item()])
+    )
+    router.get(f"{COLLECTION_USER}/wants").respond(
+        200, json=make_paginated_response("wants", wants)
+    )
+
+
+COLLECTION_UNTIL_WANTLIST: list[Sent] = [
+    *COLLECTION_UNTIL_INSTANCE_EDIT,
+    ("POST", INSTANCE, {"rating": 5}),
+    ("GET", f"{COLLECTION_USER}/collection/fields", None),
+    ("POST", f"{INSTANCE}/fields/1", {"value": "Signed copy"}),
+    ("DELETE", INSTANCE, None),
+    ("GET", f"{COLLECTION_USER}/collection/value", None),
+    ("GET", f"{COLLECTION_USER}/collection/releases/352665", None),
+    ("GET", f"{COLLECTION_USER}/wants", None),
+]
+
+WANT_NOTES = {"notes": "Looking for original US pressing", "rating": 4}
+
+
 class TestCollectionExample:
-    """examples/collection.py: edit the created instance, then delete it."""
+    """examples/collection.py: edit the created instance and want, then delete them."""
 
     def test_requests(self, respx_mock, run_example):
-        _route_collection_until_instance_edit(respx_mock)
-        respx_mock.post(INSTANCE).respond(204)
-        respx_mock.get(f"{COLLECTION_USER}/collection/fields").respond(
-            200, json={"fields": [make_collection_field(id=1, name="Notes")]}
-        )
-        respx_mock.post(f"{INSTANCE}/fields/1").respond(204)
-        respx_mock.delete(INSTANCE).respond(204)
-        respx_mock.get(f"{COLLECTION_USER}/collection/value").respond(
-            200, json=make_collection_value()
-        )
-        respx_mock.get(f"{COLLECTION_USER}/collection/releases/352665").respond(
-            200, json=make_paginated_response("releases", [_collection_item()])
-        )
-        respx_mock.get(f"{COLLECTION_USER}/wants").respond(
-            200, json=make_paginated_response("wants", [make_want(id=352665)])
-        )
+        # The account wants another release, so the example adds its own want.
+        _route_collection_until_wantlist(respx_mock, [make_want(id=400027)])
         respx_mock.put(WANT).respond(201, json=make_want(id=352665))
         respx_mock.post(WANT).respond(
             200,
@@ -301,20 +323,46 @@ class TestCollectionExample:
         run_example("collection.py")
 
         assert _sent(respx_mock) == [
-            *COLLECTION_UNTIL_INSTANCE_EDIT,
-            ("POST", INSTANCE, {"rating": 5}),
-            ("GET", f"{COLLECTION_USER}/collection/fields", None),
-            ("POST", f"{INSTANCE}/fields/1", {"value": "Signed copy"}),
-            ("DELETE", INSTANCE, None),
-            ("GET", f"{COLLECTION_USER}/collection/value", None),
-            ("GET", f"{COLLECTION_USER}/collection/releases/352665", None),
-            ("GET", f"{COLLECTION_USER}/wants", None),
+            *COLLECTION_UNTIL_WANTLIST,
             ("PUT", WANT, None),
-            (
-                "POST",
-                WANT,
-                {"notes": "Looking for original US pressing", "rating": 4},
-            ),
+            ("POST", WANT, WANT_NOTES),
+            ("DELETE", WANT, None),
+        ]
+
+    @pytest.mark.parametrize(
+        "existing",
+        [
+            make_want(id=352665, notes="Mine", rating=5),
+            # basic_information is optional: the check must not depend on it.
+            {"id": 352665},
+        ],
+        ids=["full", "id_only"],
+    )
+    def test_an_existing_want_is_left_untouched(
+        self, respx_mock, run_example, existing
+    ):
+        _route_collection_until_wantlist(respx_mock, [make_want(id=400027), existing])
+
+        run_example("collection.py")
+
+        # No PUT, POST or DELETE reaches the want the account already had.
+        assert _sent(respx_mock) == COLLECTION_UNTIL_WANTLIST
+
+    def test_a_failed_want_update_still_removes_the_created_want(
+        self, respx_mock, run_example
+    ):
+        _route_collection_until_wantlist(respx_mock, [])
+        respx_mock.put(WANT).respond(201, json=make_want(id=352665))
+        respx_mock.post(WANT).respond(422, json={"message": "Invalid rating"})
+        respx_mock.delete(WANT).respond(204)
+
+        with pytest.raises(DiscogsAPIError):
+            run_example("collection.py")
+
+        assert _sent(respx_mock) == [
+            *COLLECTION_UNTIL_WANTLIST,
+            ("PUT", WANT, None),
+            ("POST", WANT, WANT_NOTES),
             ("DELETE", WANT, None),
         ]
 
