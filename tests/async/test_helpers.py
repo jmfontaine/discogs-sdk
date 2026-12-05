@@ -1,4 +1,4 @@
-"""releases_added_since() scans the undocumented date_added sort and verifies each date (#192)."""
+"""releases_added_since() scans the date_added search sort and verifies each date (#192)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 import respx
 
 from discogs_sdk import AsyncDiscogs, DiscogsError, RequestEvent
-from discogs_sdk.experimental import async_releases_added_since as releases_added_since
+from discogs_sdk.helpers import async_releases_added_since as releases_added_since
 from tests.conftest import (
     BASE_URL,
     make_paginated_response,
@@ -226,7 +226,7 @@ class TestSortCheck:
     async def test_relevance_order_raises(self, no_retry_client, respx_mock):
         _Discogs(respx_mock, [[(1, _added(2)), (2, _added(3)), (3, _added(1))]])
 
-        with pytest.raises(DiscogsError, match="date_added.*undocumented"):
+        with pytest.raises(DiscogsError, match="not sorted by date_added"):
             await releases_added_since(no_retry_client, CUTOFF)
 
     async def test_an_unsampled_inversion_goes_unnoticed(

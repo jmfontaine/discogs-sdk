@@ -1,7 +1,7 @@
-"""Result types for the experimental helpers.
+"""Result types for the helpers.
 
 They live outside the generated variants so the sync and async helpers return
-the very same classes, and so ``discogs_sdk.experimental`` can annotate both.
+the very same classes, and so ``discogs_sdk.helpers`` can annotate both.
 """
 
 from __future__ import annotations

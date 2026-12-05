@@ -372,7 +372,7 @@ DOC_ROUTES: dict[str, DocRoutes] = {
             "GET /artists/3857/releases",
             RELEASE_GET,
             SEARCH_GET,
-            # Experimental helpers: one search page, then its one result
+            # Helpers: one search page, then its one result
             SEARCH_GET,
             "GET /releases/400027",
         ),

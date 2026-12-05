@@ -143,20 +143,19 @@ may and may not do, and every new feature is checked against them.
   `America/Los_Angeles` zone it assumes for a timestamp sent without an offset.
 - **Data is never made up.** The SDK invents no value that the API did not send or that cannot be computed from what
   it sent, such as a guessed currency. A timestamp it cannot parse becomes `None`, not an estimate.
-- **Helpers may combine calls for common use cases.** They send requests only through the SDK's public methods, so
-  the cache, retries and `on_request` apply to them as to any other call.
+- **Helpers may combine calls for common use cases.** They live in [`discogs_sdk.helpers`](#helpers), apart from the
+  endpoint methods, and send requests only through the SDK's public methods, so the cache, retries and `on_request`
+  apply to them as to any other call.
 - **Defaults are safe, sane and unsurprising.** In particular, helpers don't cap their effort by default. A caller who
   wants a bound passes one, and a capped result says whether it is complete.
-- **Undocumented behaviour is quarantined.** A helper that depends on API behaviour Discogs does not document lives in
-  [`discogs_sdk.experimental`](#experimental-helpers). It documents that dependency and its consequences, such as
-  whether its result can be trusted to be complete; it raises when it detects that the behaviour clearly no longer
-  holds; and it may change or be removed without a deprecation period. Core methods never depend on undocumented
-  behaviour.
+- **Only documented behaviour is relied on.** Neither endpoint methods nor helpers depend on API behaviour Discogs
+  does not document. A helper whose result rests on an assumption, such as how Discogs orders search results, states
+  that assumption and raises when it detects that the assumption no longer holds.
 
-## Experimental helpers
+## Helpers
 
-`discogs_sdk.experimental` holds helpers that depend on API behaviour Discogs does not document, under the
-[rules above](#design-principles): each may change or be removed without a deprecation period.
+`discogs_sdk.helpers` holds helpers that combine endpoint calls for common use cases, under the
+[rules above](#design-principles).
 
 `releases_added_since()` answers a question the API has no filter for: which releases matching a search were added to
 Discogs on or after a date. It takes a `Discogs` client; `async_releases_added_since()` takes an `AsyncDiscogs` one.
@@ -165,7 +164,7 @@ Discogs on or after a date. It takes a `Discogs` client; `async_releases_added_s
 from datetime import date
 
 from discogs_sdk import Discogs
-from discogs_sdk.experimental import releases_added_since
+from discogs_sdk.helpers import releases_added_since
 
 with Discogs() as client:
     result = releases_added_since(client, date(2026, 10, 1), artist="Nine Inch Nails")
@@ -174,11 +173,12 @@ with Discogs() as client:
     print(result.complete)  # False only when max_requests stopped the scan
 ```
 
-- **Completeness assumes an undocumented sort.** The helper searches with `sort="date_added"` and
-  `sort_order="desc"`, which Discogs answers newest-added first without documenting it, and looks up each result to
-  read its `date_added`, stopping at the first release added before the date. Every release it returns has a verified
-  date, but a newer release that Discogs sorts after an older one is never seen. A `date_added` newer than the one
-  before it shows the sort is not holding and raises `DiscogsError`.
+- **Completeness assumes the sort holds.** The helper searches with `sort="date_added"` and `sort_order="desc"`,
+  newest-added first, and looks up each result to read its `date_added`, stopping at the first release added before
+  the date. Every release it returns has a verified date. It assumes that the search sorts by the same `date_added`
+  that a release lookup returns, and that the order holds across pages: a newer release that Discogs sorts after an
+  older one is never seen. A `date_added` newer than the one before it shows the sort is not holding and raises
+  `DiscogsError`.
 - **Cost.** One search request per page scanned, plus one lookup per release in the window, plus one for the release
   that ends the scan (none when the results run out first). A release without a `date_added` is skipped and costs a
   lookup too. Cache hits cost nothing, and each retry is one more send.
