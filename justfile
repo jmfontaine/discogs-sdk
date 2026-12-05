@@ -227,13 +227,9 @@ sync-check:
 test *args:
     uv run pytest --cov --cov-config=pyproject.toml {{ args }}
 
-# Run authenticated integration tests
+# Run the integration tests against the live Discogs API (needs DISCOGS_TOKEN)
 test-integration *args:
-    uv run pytest -m 'integration and not unauthenticated' {{ args }}
-
-# Run integration tests that use no credentials (keep them off the same minute as the authenticated ones)
-test-unauthenticated *args:
-    uv run pytest -m 'integration and unauthenticated' {{ args }}
+    uv run pytest -m integration {{ args }}
 
 # Compare reference/discogs_api/ with the official API reference (--diff, --check, --write)
 [positional-arguments]

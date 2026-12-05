@@ -13,7 +13,7 @@ discogs-sdk is a modern Python client for the [Discogs API](https://www.discogs.
 ```python
 from discogs_sdk import Discogs
 
-with Discogs() as client:
+with Discogs() as client:  # reads DISCOGS_TOKEN
     release = client.releases.get(352665)
     print(f"{release.title} ({release.year})")
 
@@ -64,9 +64,9 @@ maps each of its idioms to discogs-sdk and names the behaviour that differs.
 
 ## Quick start
 
-Create a personal access token in [your Discogs developer settings](https://www.discogs.com/settings/developers) and
-export it; the client reads it from the environment
-([other auth modes](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/authentication.md)):
+Discogs rejects every request that carries no credentials. Create a personal access token in
+[your Discogs developer settings](https://www.discogs.com/settings/developers) and export it; the client reads it
+from the environment ([other auth modes](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/authentication.md)):
 
 ```bash
 export DISCOGS_TOKEN="your-token-here"

@@ -2,10 +2,10 @@
 
 This file provides guidance to coding agents when working with code in this repository.
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) first. It is the one home for setup, the `just` recipes (every one of them,
-with what it runs), the development workflow, testing (both integration recipes and the rate limit that keeps them
-apart), code style and the pull request process. This file adds only what agents need beyond it: generator
-directives, test-harness invariants, Discogs API quirks, releasing, and the git rules agents follow.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. It is the one home for setup, the `just` recipes (every one of them, with
+what it runs), the development workflow, testing (the integration recipe and its rate limit), code style and the pull
+request process. This file adds only what agents need beyond it: generator directives, test-harness invariants, Discogs
+API quirks, releasing, and the git rules agents follow.
 
 ## Project Overview
 
@@ -13,9 +13,8 @@ A modern, typed Python SDK for the Discogs API. Supports both sync (`Discogs`) a
 
 ## Parallel Sessions
 
-Never run `just test-integration` or `just test-unauthenticated` while other agent sessions work on this repository in
-parallel: they share the same per-IP and per-token limits and would fail each other with 429. The default `just test`
-mocks HTTP and is safe to run concurrently.
+Never run `just test-integration` while other agent sessions work on this repository in parallel: they share the token's
+rate limit and would fail each other with 429. The default `just test` mocks HTTP and is safe to run concurrently.
 
 ## Architecture
 
@@ -134,11 +133,10 @@ How to run the tests is in [CONTRIBUTING.md](CONTRIBUTING.md#testing). The invar
   right before its fence
 - `pytest-asyncio` with `asyncio_mode="auto"` — no need for `@pytest.mark.asyncio`
 - Integration tests marked with `@pytest.mark.integration`, excluded by default
-- `.github/workflows/integration.yml` runs the live suite weekly (and on manual dispatch) in two
-  jobs: one authenticated with the repository secrets, one with no credentials at all. A scheduled
-  failure opens (or comments on) an issue labelled `integration-failure` that names each failed job
-  and step. GitHub disables cron workflows after 60 days without repository activity, so re-enable
-  it if the repo goes quiet
+- `.github/workflows/integration.yml` runs the live suite weekly (and on manual dispatch),
+  authenticated with the repository secrets. A scheduled failure opens (or comments on) an issue
+  labelled `integration-failure` that names each failed job and step. GitHub disables cron workflows
+  after 60 days without repository activity, so re-enable it if the repo goes quiet
 - The live suite never resets the account. Each writing test removes what it created in a `finally` block, and
   tags everything it creates (`TEST_FOLDER_PREFIX`, `WANT_MARKER`) so the *next* run reclaims what a killed run left;
   writes stay in the suite's own scratch folder, never folder 1 (Uncategorized). An untagged want is the owner's and
@@ -219,7 +217,7 @@ local files. After a refresh, `just endpoints-coverage` checks the new examples 
 
 ### Rate Limits
 
-- Authenticated: 60 requests/min. Unauthenticated: 25 requests/min.
+- 60 requests/min. Every request must carry credentials: one without is rejected with 401 (`AuthenticationError`).
 - Rate limit window is a moving average over 60 seconds; resets after 60 seconds of inactivity.
 - The SDK retries reads on 429 using the standard `Retry-After` header (seconds or HTTP-date). A valid value above
   `MAX_RETRY_AFTER` (60s, not configurable) is never slept through: the error is raised at once. Invalid values
@@ -232,22 +230,17 @@ The Discogs API silently returns empty responses if no `User-Agent` header is se
 
 ### Auth Capability Matrix
 
-| Credentials | Rate limit | Image URLs | User-scoped access |
-|---|---|---|---|
-| None | 25/min | Resource reads only | No |
-| Consumer key/secret only | 60/min | Yes | No |
-| Personal token | 60/min | Yes | Yes (token holder only) |
-| Full OAuth | 60/min | Yes | Yes (any authorized user) |
+| Credentials | User-scoped access |
+|---|---|
+| Consumer key/secret only | No |
+| Personal token | Yes (token holder only) |
+| Full OAuth | Yes (any authorized user) |
 
 Consumer key/secret alone does **not** grant access to user-specific resources (marketplace orders, private collections, wantlists). Only a token or full OAuth does.
 
-Without credentials, `GET /releases/{id}` returns the full `images` array, while search results come back with empty
-`cover_image` and `thumb` strings. `tests/integration/test_unauthenticated.py` pins both sides.
-
-### Search Is Open to Anonymous Clients
-
-`/database/search` answers anonymous requests, minus the image fields above. The scheduled integration workflow covers
-it.
+Every mode gets the same rate limit and image URLs. `auth_mode` `"none"` remains for an injected `http_client` that
+authenticates itself; with no credentials at all Discogs answers
+`401 {"message": "You must authenticate to access this resource."}`.
 
 ### Collection Folder Semantics
 

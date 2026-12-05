@@ -29,11 +29,7 @@ class TestSearch:
         assert len(page._items) > 0
 
     def test_search_results_carry_image_urls(self, client):
-        """Authentication is what fills in search thumbnails.
-
-        ``tests/integration/test_unauthenticated.py`` asserts the anonymous
-        half: the same fields come back as empty strings.
-        """
+        """Search results carry image URLs."""
         first = next(client.search(query="Nine Inch Nails", type="artist"))
         assert first.cover_image
         assert first.thumb

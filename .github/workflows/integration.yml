@@ -1,10 +1,7 @@
 name: Integration
 
 # The unit suite runs entirely against mocks, so nothing in CI notices when
-# Discogs changes what it serves. This runs the live suite on a schedule, in
-# both credential states, because several documented behaviours (image URLs,
-# which endpoints demand authentication) differ between them and have changed
-# before.
+# Discogs changes what it serves. This runs the live suite on a schedule.
 
 on:
   schedule:
@@ -62,34 +59,12 @@ jobs:
           DISCOGS_CONSUMER_SECRET: ${{ secrets.DISCOGS_CONSUMER_SECRET }}
           DISCOGS_ACCESS_TOKEN: ${{ secrets.DISCOGS_ACCESS_TOKEN }}
           DISCOGS_ACCESS_TOKEN_SECRET: ${{ secrets.DISCOGS_ACCESS_TOKEN_SECRET }}
-        # The anonymous tests are excluded deliberately: the 25/min anonymous
-        # limit is per IP and this job's authenticated calls consume it, so
-        # sharing a runner earns a 429. They get their own job below.
-        run: uv run pytest -m 'integration and not unauthenticated' -rs
-
-  anonymous:
-    name: Anonymous
-    runs-on: ubuntu-26.04
-    if: github.repository == 'jmfontaine/discogs-sdk'
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup uv
-        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
-        with:
-          cache-suffix: ${{ github.job }}
-      - name: Install dependencies
-        run: uv sync --locked --all-groups
-      - name: Run the anonymous tests
-        # No credentials in this job's environment at all, so there is nothing
-        # to leak into the client, and this runner's IP budget is untouched.
-        run: uv run pytest -m 'integration and unauthenticated' -rs
+        run: uv run pytest -m integration -rs
 
   report:
     name: Report
     runs-on: ubuntu-26.04
-    needs: [authenticated, anonymous]
+    needs: [authenticated]
     # Scheduled failures are only emailed to the repository owner and are easy
     # to miss; a manual dispatch is already being watched by whoever ran it.
     if: failure() && github.event_name == 'schedule'

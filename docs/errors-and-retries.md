@@ -3,14 +3,13 @@
 ## Rate limits and retries
 
 > [!NOTE]
-> Discogs allows 60 requests/minute authenticated and 25/minute unauthenticated, measured as a moving average over
-> the last 60 seconds. The SDK does not pace your requests: it retries a rate-limited **read** a bounded number of
-> times (`max_retries`, default 3), honouring `Retry-After` (seconds or an HTTP-date) up to 60 seconds. A longer
-> `Retry-After` is not slept through: the error is raised immediately and you decide whether to wait.
-> `RateLimitError.retry_after` carries the raw header value and `retry_after_seconds` the delay it asks for, parsed
-> the way the SDK parses it (decimal seconds or an HTTP-date, measured when the error is raised; `None` when the header
-> is missing or unusable). Sustained traffic above the limit still needs pacing on your side, and you can still receive
-> `RateLimitError` once the retries are exhausted.
+> Discogs allows 60 requests/minute, measured as a moving average over the last 60 seconds. The SDK does not pace your
+> requests: it retries a rate-limited **read** a bounded number of times (`max_retries`, default 3), honouring
+> `Retry-After` (seconds or an HTTP-date) up to 60 seconds. A longer `Retry-After` is not slept through: the error is
+> raised immediately and you decide whether to wait. `RateLimitError.retry_after` carries the raw header value and
+> `retry_after_seconds` the delay it asks for, parsed the way the SDK parses it (decimal seconds or an HTTP-date,
+> measured when the error is raised; `None` when the header is missing or unusable). Sustained traffic above the limit
+> still needs pacing on your side, and you can still receive `RateLimitError` once the retries are exhausted.
 
 > [!WARNING]
 > Mutations are not replayed. A `POST`, `PUT` or `DELETE` is retried only when the failure proves the request never
