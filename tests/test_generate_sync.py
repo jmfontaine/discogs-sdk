@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import inspect
 import shutil
@@ -386,6 +387,67 @@ class TestEmptyModule:
     # reports the module out of date, so the two hooks would undo each other.
     def test_empty_module_ends_in_a_single_newline(self) -> None:
         assert gen.transform("") == gen.HEADER
+
+
+class TestFieldMixinImport:
+    # A comment before the docstring or the future imports must not hide them:
+    # the generated import goes after both, or the module does not compile.
+    @pytest.mark.parametrize(
+        ("source", "docstring"),
+        [
+            pytest.param(
+                """
+                # Header comment.
+                \"\"\"Doc.\"\"\"
+
+                from __future__ import annotations
+                """,
+                "Doc.",
+                id="comment-before-docstring",
+            ),
+            pytest.param(
+                """
+                \"\"\"Doc.\"\"\"
+
+                # Comment.
+                from __future__ import annotations
+                """,
+                "Doc.",
+                id="comment-after-docstring",
+            ),
+            pytest.param(
+                """
+                # Header comment.
+                from __future__ import annotations
+                """,
+                None,
+                id="comment-without-docstring",
+            ),
+        ],
+    )
+    def test_import_follows_future_imports(
+        self, source: str, docstring: str | None
+    ) -> None:
+        result = gen.transform(
+            _source(source)
+            + "\n\nclass SoloProxy(AsyncLazyResource[Solo]):\n    pass\n"
+        )
+        compile(result, "<generated>", "exec")
+        tree = ast.parse(result)
+        assert ast.get_docstring(tree, clean=False) == docstring
+        body = tree.body[1:] if docstring is not None else tree.body
+        future, fields = body[:2]
+        assert isinstance(future, ast.ImportFrom)
+        assert future.module == "__future__"
+        assert isinstance(fields, ast.ImportFrom)
+        assert fields.module == gen.FIELDS_IMPORT
+
+    def test_inline_comment_stays_on_its_line(self) -> None:
+        result = gen.transform(
+            "from __future__ import annotations  # Inline.\n\n\n"
+            "class SoloProxy(AsyncLazyResource[Solo]):\n    pass\n"
+        )
+        assert "from __future__ import annotations  # Inline.\n" in result
 
 
 class TestRunOnMalformedSource:
