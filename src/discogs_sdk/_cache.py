@@ -176,7 +176,14 @@ class ResponseCache(ABC):
     def set(
         self, key: str, status_code: int, headers: dict[str, str], body: bytes
     ) -> None:
-        """Store a response."""
+        """Store a response, or raise if it could not be stored.
+
+        Raising is how a backend reports a failed store. The response is good
+        either way, so the client logs the failure as a warning, still returns
+        the response, and reports ``stored=False`` in the call's
+        ``RequestEvent``. ``SQLiteCache`` raises ``CacheError`` when its store
+        fails.
+        """
 
     def delete(self, key: str) -> None:
         """Drop the entry for *key*, if any. Does nothing unless overridden.
@@ -309,12 +316,13 @@ class SQLiteCache(ResponseCache):
 
     The database runs in WAL mode with ``synchronous=NORMAL``, so it may create
     ``cache.db-wal`` and ``cache.db-shm`` next to ``cache.db``. Once open, a
-    database error (locked, read-only, full or corrupt) in ``get``, ``set`` or
-    ``delete`` is logged as a warning and never raised: ``get`` reports a miss,
-    ``set`` skips the store and ``delete`` leaves the entry. ``clear`` raises
-    ``CacheError`` instead, chained to the
-    SQLite error, and leaves the entries in place. Using the cache after
-    ``close()`` raises ``RuntimeError``.
+    database error (locked, read-only, full or corrupt) in ``get`` or ``delete``
+    is logged as a warning and never raised: ``get`` reports a miss and
+    ``delete`` leaves the entry. ``set`` and ``clear`` raise ``CacheError``
+    instead, chained to the SQLite error, and leave the entries as they were;
+    a client logs a failed store and still returns the response, so a broken
+    database never fails a request. Using the cache after ``close()`` raises
+    ``RuntimeError``.
     """
 
     def __init__(self, ttl: float, cache_dir: Path) -> None:
@@ -488,8 +496,10 @@ class SQLiteCache(ResponseCache):
                 )
                 db.commit()
             except sqlite3.Error as exc:
-                self._fail(db, "store an entry", exc)
-                return
+                # The caller decides what a failed store means, so it is raised,
+                # not logged; the rollback ends the transaction so no lock stays.
+                self._rollback(db)
+                raise self._error("store an entry", exc) from exc
             self._stores += 1
             if self._stores >= _SWEEP_INTERVAL:
                 self._stores = 0

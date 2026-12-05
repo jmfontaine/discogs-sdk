@@ -447,20 +447,32 @@ class Discogs(BaseClient):
                         for k, v in response.headers.items()
                         if k.lower() in _CACHED_HEADERS
                     }
-                    stored = store_unless_cleared(
-                        self._cache,
-                        generation,
-                        cache_key,
-                        response.status_code,
-                        cache_headers,
-                        response.content,
-                    )
-                    if not stored:
-                        logger.debug(
-                            "Not caching %s %s: the cache was cleared while the request was in flight",
+                    try:
+                        stored = store_unless_cleared(
+                            self._cache,
+                            generation,
+                            cache_key,
+                            response.status_code,
+                            cache_headers,
+                            response.content,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - any ResponseCache
+                        # The response is good, so a store the cache could not make
+                        # is logged, never raised, and the event reports nothing
+                        # stored.
+                        logger.warning(
+                            "Could not store the response to %s %s in the cache: %s",
                             method.upper(),
                             response.request.url,
+                            exc,
                         )
+                    else:
+                        if not stored:
+                            logger.debug(
+                                "Not caching %s %s: the cache was cleared while the request was in flight",
+                                method.upper(),
+                                response.request.url,
+                            )
                 if (
                     self._cache is not None
                     and method.upper() in _WRITE_METHODS

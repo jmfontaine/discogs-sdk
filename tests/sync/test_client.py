@@ -927,6 +927,18 @@ class TestNonJsonBodiesAreNotCached:
             second.close()
 
 
+_RELEASE_URL = f"{BASE_URL}/releases/352665"
+
+
+def _store_warnings(caplog) -> list[str]:
+    """The warnings the client logged for responses it could not store."""
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and r.getMessage().startswith("Could not store")
+    ]
+
+
 class TestFailingSQLiteCache:
     """A broken cache database never turns a successful request into an error."""
 
@@ -943,12 +955,15 @@ class TestFailingSQLiteCache:
             with exclusive_lock(tmp_path):
                 assert client.releases.get(352665).title == "The Downward Spiral"
             client.close()
-        assert [e.source for e in events] == ["network"]
-        assert "database is locked" in caplog.text
+        assert [(e.source, e.stored) for e in events] == [("network", False)]
+        [warning] = _store_warnings(caplog)
+        assert f"GET {_RELEASE_URL}" in warning
+        assert "database is locked" in warning
 
-    def test_garbage_database_file_degrades_to_misses(self, tmp_path):
+    def test_garbage_database_file_degrades_to_misses(self, tmp_path, caplog):
         (tmp_path / "cache.db").write_bytes(b"this is not a database" * 64)
         events = []
+        caplog.set_level(logging.WARNING, logger="discogs_sdk")
         with mock_router() as router:
             route = router.get("/releases/352665").respond(200, json=make_release())
             client = Discogs(
@@ -958,7 +973,55 @@ class TestFailingSQLiteCache:
                 assert client.releases.get(352665).title == "The Downward Spiral"
             client.close()
         assert route.call_count == 2
-        assert [e.source for e in events] == ["network", "network"]
+        assert [(e.source, e.stored) for e in events] == [("network", False)] * 2
+        warnings = _store_warnings(caplog)
+        assert len(warnings) == 2
+        assert all("file is not a database" in w for w in warnings)
+
+
+class _SetFails(MemoryCache):
+    def __init__(self) -> None:
+        super().__init__(ttl=600)
+
+    def set(
+        self, key: str, status_code: int, headers: dict[str, str], body: bytes
+    ) -> None:
+        raise RuntimeError("cache backend is full")
+
+
+class TestFailingCustomCacheStore:
+    """A custom cache reports a failed store by raising; the request still succeeds."""
+
+    def test_store_that_raises_still_returns_the_response(self, caplog):
+        events = []
+        caplog.set_level(logging.WARNING, logger="discogs_sdk")
+        with mock_router() as router:
+            route = router.get("/releases/352665").respond(200, json=make_release())
+            client = Discogs(token="t", cache=_SetFails(), on_request=events.append)
+            for _ in range(2):
+                assert client.releases.get(352665).title == "The Downward Spiral"
+            client.close()
+        # Nothing was stored, so the second read went to the network again.
+        assert route.call_count == 2
+        assert [(e.source, e.stored) for e in events] == [("network", False)] * 2
+        warnings = _store_warnings(caplog)
+        assert len(warnings) == 2
+        assert all(
+            f"GET {_RELEASE_URL}" in w and "cache backend is full" in w
+            for w in warnings
+        )
+
+    def test_store_that_raises_still_returns_a_raw_response(self):
+        events = []
+        csv = b"listing_id,artist,title\n1,Nine Inch Nails,The Downward Spiral\n"
+        with mock_router() as router:
+            router.get("/inventory/export/1/download").respond(
+                200, content=csv, headers={"Content-Type": "text/csv"}
+            )
+            client = Discogs(token="t", cache=_SetFails(), on_request=events.append)
+            assert client.exports.download(1) == csv
+            client.close()
+        assert [e.stored for e in events] == [False]
 
 
 def _blocked_cache_dir(tmp_path):
