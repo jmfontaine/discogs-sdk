@@ -401,17 +401,26 @@ class PagedWantlist:
 
     Once created, the suite's want stays out of the listing until the
     ``shows_after``-th single-item read, then appears last, the worst case for a
-    scan. With ``leftover`` the suite's tagged want is already first in the list.
+    scan. With ``count_leads`` it enters the count then, but never the listing.
+    With ``leftover`` the suite's tagged want is already first in the list.
     Each listing request is recorded as ``(page, per_page)``.
     """
 
-    def __init__(self, size: int, *, shows_after: int = 1, leftover: bool = False):
+    def __init__(
+        self,
+        size: int,
+        *,
+        shows_after: int = 1,
+        count_leads: bool = False,
+        leftover: bool = False,
+    ):
         self.wants: list[dict[str, Any]] = [
             {"id": want_id} for want_id in range(1, size + 1)
         ]
         if leftover:
             self.wants.insert(0, LEFTOVER_WANT)
         self.shows_after = shows_after
+        self.count_leads = count_leads
         self.created = False
         self.probes = 0
         self.reads: list[tuple[int, int | None]] = []
@@ -428,9 +437,12 @@ class PagedWantlist:
         if self.created and per_page == 1:
             self.probes += 1
         wants = list(self.wants)
+        total = len(wants)
         shown = self.created and self.probes >= self.shows_after
         if shown and all(want["id"] != CRUD_RELEASE_ID for want in wants):
-            wants.append(LEFTOVER_WANT)
+            total += 1
+            if not self.count_leads:
+                wants.append(LEFTOVER_WANT)
         size = per_page or 50  # Discogs' default page size
         pages = max(math.ceil(len(wants) / size), 1)
         next_url = None
@@ -447,7 +459,7 @@ class PagedWantlist:
                 page=page,
                 pages=pages,
                 per_page=size,
-                total_items=len(wants),
+                total_items=total,
                 next_url=next_url,
             ),
         )
@@ -594,8 +606,39 @@ class TestWantlistLifecycle:
                 "100",
             ]
 
-    def test_count_without_the_want_fails_at_once_and_removes_it(self, client):
-        """A count that rose for another reason must not trigger more rescans."""
+    def test_listing_that_lags_behind_the_count_is_scanned_again(self, client, sleeps):
+        with mock_router() as router:
+            listing = router.get(WANTLIST_PATH).mock(
+                side_effect=in_turn(
+                    make_paginated_response("wants", []),
+                    # The probe sees the count rise, the scan misses the want.
+                    make_paginated_response("wants", [], total_items=1),
+                    make_paginated_response("wants", [], total_items=1),
+                    make_paginated_response("wants", [{"id": CRUD_RELEASE_ID}]),
+                )
+            )
+            router.put(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(
+                201, json={"id": CRUD_RELEASE_ID, "notes": ""}
+            )
+            router.post(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(
+                200, json=LEFTOVER_WANT
+            )
+            deleted = router.delete(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(204)
+
+            wantlist_workflow.TestWantlistCRUD().test_add_list_delete(client, USERNAME)
+
+            assert deleted.call_count == 1
+            # Once the count has risen, a later attempt scans without probing.
+            assert [call.request.url.params["per_page"] for call in listing.calls] == [
+                "100",
+                "1",
+                "100",
+                "100",
+            ]
+        assert sleeps == [10.0]
+
+    def test_count_without_the_want_fails_naming_what_was_listed(self, client, sleeps):
+        """Naming the other want tells another writer apart from a lag."""
         with mock_router() as router:
             listing = router.get(WANTLIST_PATH).mock(
                 side_effect=in_turn(
@@ -611,13 +654,87 @@ class TestWantlistLifecycle:
             )
             deleted = router.delete(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(204)
 
-            with pytest.raises(Failed, match="count leads the listing"):
+            with pytest.raises(
+                AssertionError,
+                match=r"never showed up.*counted 1 wants and showed 1\b",
+            ):
                 wantlist_workflow.TestWantlistCRUD().test_add_list_delete(
                     client, USERNAME
                 )
 
             assert deleted.call_count == 1
-            assert listing.call_count == 3
+            # The pre-check, the probe that sees the count rise, then one scan
+            # per attempt: the whole budget of 8 reads.
+            assert listing.call_count == 8
+        assert sleeps == [10.0] * 5
+
+    def test_rescans_are_sized_by_the_listing_they_last_saw(self, client, sleeps):
+        """Wants added mid-run make each scan longer than the budget assumed."""
+        second_page = f"https://api.discogs.com{WANTLIST_PATH}?page=2&per_page=100"
+        grown = (
+            make_paginated_response(
+                "wants", [{"id": 1}], pages=2, total_items=102, next_url=second_page
+            ),
+            make_paginated_response(
+                "wants", [{"id": 2}], page=2, pages=2, total_items=102
+            ),
+        )
+        with mock_router() as router:
+            listing = router.get(WANTLIST_PATH).mock(
+                side_effect=in_turn(
+                    # 99 wants before the create, so a budget of 8 reads.
+                    make_paginated_response("wants", [], total_items=99),
+                    make_paginated_response("wants", [], total_items=100),
+                    make_paginated_response("wants", [], total_items=100),
+                    # Two more wants arrive: every later scan reads two pages.
+                    *grown,
+                    *grown,
+                )
+            )
+            router.put(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(
+                201, json={"id": CRUD_RELEASE_ID, "notes": ""}
+            )
+            router.post(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(
+                200, json=LEFTOVER_WANT
+            )
+            deleted = router.delete(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(204)
+
+            with pytest.raises(
+                Failed, match="another scan would exceed the budget of 8 reads"
+            ):
+                wantlist_workflow.TestWantlistCRUD().test_add_list_delete(
+                    client, USERNAME
+                )
+
+            assert deleted.call_count == 1
+            # Pre-check, probe, a one-page scan, then two two-page scans: a
+            # third would reach 9 reads.
+            assert listing.call_count == 7
+        assert sleeps == [10.0, 10.0]
+
+    def test_large_wantlist_lagging_the_count_fails_after_one_scan(
+        self, client, sleeps
+    ):
+        """Rescanning 21 pages per attempt would break the rate limit."""
+        wantlist = PagedWantlist(2000, count_leads=True)
+        with mock_router() as router:
+            deleted = wantlist.mount(router)
+
+            with pytest.raises(
+                Failed, match="another scan would exceed the budget of 48 reads"
+            ) as failure:
+                wantlist_workflow.TestWantlistCRUD().test_add_list_delete(
+                    client, USERNAME
+                )
+
+            assert deleted.call_count == 1
+        assert str(failure.value).endswith(
+            "the last listing counted 2001 wants and showed "
+            "1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 1990 more"
+        )
+        scan = [(page, 100) for page in range(1, 21)]
+        assert wantlist.reads == scan + [(1, 1)] + scan
+        assert sleeps == []
 
     def test_large_wantlist_stays_inside_the_rate_limit(self, client, sleeps):
         wantlist = PagedWantlist(2000, shows_after=3)
