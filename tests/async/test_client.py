@@ -19,7 +19,9 @@ from discogs_sdk import (
     AuthMode,
     CacheEntry,
     CacheError,
+    Discogs,
     MemoryCache,
+    RequestEvent,
     ResponseCache,
     SQLiteCache,
 )
@@ -711,6 +713,131 @@ class TestWritesEvictTheCache:
             r.levelno == logging.WARNING and "database is locked" in r.getMessage()
             for r in caplog.records
         )
+
+
+class _BareCache(ResponseCache):
+    """A custom backend that never calls ``ResponseCache.__init__``."""
+
+    def __init__(self) -> None:
+        self.store: dict[str, CacheEntry] = {}
+
+    def get(self, key: str) -> CacheEntry | None:
+        return self.store.get(key)
+
+    def set(
+        self, key: str, status_code: int, headers: dict[str, str], body: bytes
+    ) -> None:
+        self.store[key] = (status_code, headers, body)
+
+    def clear(self) -> None:
+        self.store.clear()
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.fixture(params=["memory", "sqlite", "custom"])
+def shared_cache(request, tmp_path):
+    if request.param == "memory":
+        cache: ResponseCache = MemoryCache(ttl=600)
+    elif request.param == "sqlite":
+        cache = SQLiteCache(ttl=600, cache_dir=tmp_path)
+    else:
+        cache = _BareCache()
+    yield cache
+    cache.close()
+
+
+class TestReadsOverlappingAClear:
+    """A read sent before a clear and answered after it returns its response but
+    stores nothing, so no data fetched before the clear is served after it.
+
+    Each mocked read clears the cache on its first call, between the moment the
+    request is sent and the moment its response arrives."""
+
+    @staticmethod
+    def _assert_first_read_not_stored(route, events) -> None:
+        # The overlapping read stored nothing, so the next read went to the
+        # network; overlapping no clear, that one was stored and then served.
+        assert route.call_count == 2
+        assert [(e.method, e.source, e.stored) for e in events] == [
+            ("GET", "network", False),
+            ("GET", "network", True),
+            ("GET", "cache", False),
+        ]
+
+    async def test_read_overlapping_clear_cache_is_not_stored(self, shared_cache):
+        events: list[RequestEvent] = []
+        client = AsyncDiscogs(token="t", cache=shared_cache, on_request=events.append)
+        calls = 0
+
+        def answer(request):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                client.clear_cache()
+            return respx.MockResponse(200, json=make_release())
+
+        with mock_router() as router:
+            route = router.get("/releases/352665").mock(side_effect=answer)
+            for _ in range(3):
+                release = await client.releases.get(352665)
+                assert release.title == "The Downward Spiral"
+        await client.close()
+        self._assert_first_read_not_stored(route, events)
+
+    async def test_read_overlapping_a_write_by_another_client_is_not_stored(
+        self, shared_cache
+    ):
+        events: list[RequestEvent] = []
+        reader = AsyncDiscogs(token="t", cache=shared_cache, on_request=events.append)
+        writer = AsyncDiscogs(token="t", cache=shared_cache)
+        calls = 0
+
+        async def answer(request):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                await writer.users.get("trent_reznor").collection.folders.update(
+                    1, name="After update"
+                )
+            return respx.MockResponse(200, json=make_release())
+
+        with mock_router() as router:
+            route = router.get("/releases/352665").mock(side_effect=answer)
+            router.post(_FOLDER).mock(return_value=_folder("After update"))
+            for _ in range(3):
+                release = await reader.releases.get(352665)
+                assert release.title == "The Downward Spiral"
+        await reader.close()
+        await writer.close()
+        self._assert_first_read_not_stored(route, events)
+
+    async def test_read_overlapping_a_write_by_the_other_client_type_is_not_stored(
+        self, shared_cache
+    ):
+        events: list[RequestEvent] = []
+        reader = AsyncDiscogs(token="t", cache=shared_cache, on_request=events.append)
+        calls = 0
+
+        def answer(request):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                with Discogs(token="t", cache=shared_cache) as writer:
+                    writer.users.get("trent_reznor").collection.folders.update(
+                        1, name="After update"
+                    )
+            return respx.MockResponse(200, json=make_release())
+
+        with mock_router() as router:
+            route = router.get("/releases/352665").mock(side_effect=answer)
+            router.post(_FOLDER).mock(return_value=_folder("After update"))
+            for _ in range(3):
+                release = await reader.releases.get(352665)
+                assert release.title == "The Downward Spiral"
+        await reader.close()
+        self._assert_first_read_not_stored(route, events)
 
 
 class TestNonJsonBodiesAreNotCached:

@@ -28,7 +28,14 @@ from discogs_sdk._base_client import (
     parse_retry_after,
     raise_for_response,
 )
-from discogs_sdk._cache import MemoryCache, ResponseCache, SQLiteCache
+from discogs_sdk._cache import (
+    MemoryCache,
+    ResponseCache,
+    SQLiteCache,
+    clear_fenced,
+    clear_generation,
+    store_unless_cleared,
+)
 from discogs_sdk._events import RateLimit, RequestEvent
 from discogs_sdk._exceptions import CacheError, CacheMissError
 from discogs_sdk._sync.resources.artists import Artists
@@ -122,9 +129,10 @@ class Discogs(BaseClient):
                 Entries are partitioned by credential identity and response
                 representation, so clients sharing a cache stay isolated.
                 A successful write (``POST``, ``PUT``, ``DELETE``) clears the
-                whole cache, shared ones included; proxies and pages already
-                resolved keep their data, so fetch a new proxy or iterate again
-                to see the change.
+                whole cache, shared ones included, and a read in flight across
+                that clear or ``clear_cache()`` does not store its response;
+                proxies and pages already resolved keep their data, so fetch a
+                new proxy or iterate again to see the change.
                 The client closes a cache it built from ``True``; an injected
                 instance stays yours: ``close()`` never closes it, so close it
                 yourself once every client using it is done.
@@ -279,6 +287,7 @@ class Discogs(BaseClient):
         )
         cache_only = id(self) in _CACHE_ONLY.get()
         cache_key = ""
+        generation = 0
         parsed: Any = None
         lookup_ms = 0.0
         if use_cache or cache_only:
@@ -288,6 +297,9 @@ class Discogs(BaseClient):
         if use_cache:
             cache_key = self._build_cache_key(method, str(req.url), headers["Accept"])
             assert self._cache is not None  # narrowed by use_cache
+            # Noted before the lookup and the send: a response that arrives after
+            # a clear may hold data from before it, so it is then not stored.
+            generation = clear_generation(self._cache)
             t0 = time.monotonic()
             cached = self._cache.get(cache_key)
             lookup_ms = (time.monotonic() - t0) * 1000
@@ -435,10 +447,20 @@ class Discogs(BaseClient):
                         for k, v in response.headers.items()
                         if k.lower() in _CACHED_HEADERS
                     }
-                    self._cache.set(
-                        cache_key, response.status_code, cache_headers, response.content
+                    stored = store_unless_cleared(
+                        self._cache,
+                        generation,
+                        cache_key,
+                        response.status_code,
+                        cache_headers,
+                        response.content,
                     )
-                    stored = True
+                    if not stored:
+                        logger.debug(
+                            "Not caching %s %s: the cache was cleared while the request was in flight",
+                            method.upper(),
+                            response.request.url,
+                        )
                 if (
                     self._cache is not None
                     and method.upper() in _WRITE_METHODS
@@ -450,7 +472,7 @@ class Discogs(BaseClient):
                     # must not leave stale entries behind. The write has already
                     # happened, so a failing clear is logged, never raised.
                     try:
-                        self._cache.clear()
+                        clear_fenced(self._cache)
                     except Exception as exc:  # noqa: BLE001 - any ResponseCache
                         logger.warning(
                             "Could not clear the response cache after %s %s: %s",
@@ -536,6 +558,11 @@ class Discogs(BaseClient):
     def clear_cache(self) -> None:
         """Purge all cached responses. No-op when caching is disabled.
 
+        A read already in flight, through this client or any other sharing the
+        cache, returns its response but does not store it, so nothing fetched
+        before the purge is cached after it. That holds even when the purge
+        fails.
+
         Raises:
             CacheError: The backend could not purge its entries, chained to its
                 own error, which is wrapped when it is not a ``CacheError``
@@ -545,7 +572,7 @@ class Discogs(BaseClient):
         if self._cache is None:
             return
         try:
-            self._cache.clear()
+            clear_fenced(self._cache)
         except CacheError:
             raise
         except Exception as exc:  # any ResponseCache may signal failure by raising
