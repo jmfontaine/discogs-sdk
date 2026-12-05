@@ -119,8 +119,10 @@ class TestFetch:
         [
             {"releases": {}, "pagination": {"page": 1}},
             {"releases": [], "pagination": []},
+            {"releases": [], "pagination": {"page": True}},
+            {"releases": [], "pagination": {"page": 1, "urls": {"next": 2}}},
         ],
-        ids=["items-object", "pagination-list"],
+        ids=["items-object", "pagination-list", "boolean-page", "number-next-link"],
     )
     def test_malformed_envelope_raises_like_iteration(self, client, respx_mock, body):
         respx_mock.get(PATH).respond(200, json=body)
@@ -130,3 +132,24 @@ class TestFetch:
             next(_listing(client))
         assert type(fetched.value) is type(iterated.value)
         assert str(fetched.value) == str(iterated.value)
+
+    def test_null_counts_and_links_are_none(self, client, respx_mock):
+        links = {"first": None, "prev": None, "next": None, "last": None}
+        pagination = {"page": None, "per_page": None, "items": None, "pages": None}
+        respx_mock.get(PATH).respond(
+            200,
+            json={
+                "pagination": {**pagination, "urls": links},
+                "releases": [make_artist_release()],
+            },
+        )
+        result = _listing(client).fetch()
+        assert result == PageResult(
+            items=result.items,
+            page=None,
+            per_page=None,
+            total_items=None,
+            total_pages=None,
+            urls=links,
+        )
+        assert [r.title for r in result.items] == ["Pretty Hate Machine"]

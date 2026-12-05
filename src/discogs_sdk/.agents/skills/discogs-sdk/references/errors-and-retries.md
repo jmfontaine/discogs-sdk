@@ -178,10 +178,12 @@ credentials, the SDK lets three exceptions through on purpose, and
   endpoint parses the body, and a success is not an API error, so the SDK raises the
   parse failure instead of a fallback value.
 - `pydantic.ValidationError` (a `ValueError`) when a 2xx JSON body does not fit the
-  model, such as a release whose `id` is not a number. The response was a success,
-  so this is a parsing failure rather than an API error. Only a list page's envelope
-  is checked by the SDK itself (see [Pagination](pagination.md#when-a-page-fails)); its
-  items go to Pydantic like any other model.
+  model, such as a release whose `id` is not a number, or a price suggestion whose
+  condition is not a price. The response was a success, so this is a parsing failure
+  rather than an API error. Only the envelope around a list, a page or the plain list
+  of collection folders or custom fields, is checked by the SDK itself (see
+  [Pagination](pagination.md#when-a-page-fails)); its items go to Pydantic like any
+  other model.
 - `FileNotFoundError` (an `OSError`) from `client.uploads.create()`, `change()` or
   `delete()` when `file` names a path that does not exist. The file is read before
   any request is sent, so there is no response to map.

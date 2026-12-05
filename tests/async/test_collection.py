@@ -45,6 +45,11 @@ class TestCollectionFoldersList:
         assert len(result) == 2
         assert all(isinstance(f, CollectionFolder) for f in result)
 
+    async def test_absent_folders_is_an_empty_list(self, client, respx_mock):
+        respx_mock.get("/users/trent_reznor/collection/folders").respond(200, json={})
+        lazy = client.users.get("trent_reznor")
+        assert await lazy.collection.folders.list() == []
+
 
 class TestCollectionFoldersGet:
     def test_get_returns_lazy_no_http(self, client, respx_mock):
@@ -313,6 +318,11 @@ class TestCollectionFields:
         assert isinstance(result, list)
         assert len(result) == 1
         assert isinstance(result[0], CollectionField)
+
+    async def test_absent_fields_is_an_empty_list(self, client, respx_mock):
+        respx_mock.get("/users/trent_reznor/collection/fields").respond(200, json={})
+        lazy = client.users.get("trent_reznor")
+        assert await lazy.collection.fields.list() == []
 
 
 class TestCollectionValue:

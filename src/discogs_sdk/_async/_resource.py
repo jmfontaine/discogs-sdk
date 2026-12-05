@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any, TypeVar
 import httpx2
 from pydantic import BaseModel
 
+from discogs_sdk._base_client import expect_json
+
 if TYPE_CHECKING:
     from discogs_sdk._async._client import AsyncDiscogs
 
@@ -25,11 +27,15 @@ class AsyncAPIResource:
         """GET a keyed array and return it validated.
 
         Validation runs inside ``_send``, so a body that fails is never cached and
-        a cached one that fails is never served.
+        a cached one that fails is never served. A body that is not an object, or
+        whose *items_key* is not an array, raises ``DiscogsError``; an absent
+        *items_key* is an empty list.
         """
 
         def parse(data: Any) -> list[_M]:
-            return [model_cls.model_validate(item) for item in data.get(items_key, [])]
+            body = expect_json(path, "response body", data, dict)
+            items = expect_json(path, f'"{items_key}"', body.get(items_key, []), list)
+            return [model_cls.model_validate(item) for item in items]
 
         return await self._client._send(
             "GET", self._client._build_url(path), parse=parse

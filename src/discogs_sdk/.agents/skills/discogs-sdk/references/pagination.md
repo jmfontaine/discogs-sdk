@@ -94,9 +94,15 @@ again. Items already yielded are not repeated, and none are skipped.
 A wrong shape raises `DiscogsError` naming the endpoint, the key and the JSON type
 received, for example `GET /users/trent_reznor/submissions: "submissions" is null,
 expected an object`. That covers a body that is not an object, a `pagination` or a
-non-empty `pagination.urls` that is not an object, and an items key that is not an
+non-empty `pagination.urls` that is not an object, a `page`, `per_page`, `items` or
+`pages` in `pagination` that is neither an integer nor null, a link in
+`pagination.urls` that is neither a string nor null, and an items key that is not an
 array (or, for nested items, not an object on the way). An absent items key is an
-empty page.
+empty page, and an absent or null count or link is `None`.
+
+The two plain lists, collection folders and custom fields, are checked the same way: a
+body that is not an object, or whose `folders` or `fields` is not an array, raises
+`DiscogsError`, and an absent one is an empty list.
 
 ## One consumer, one pass
 

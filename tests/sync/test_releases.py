@@ -7,7 +7,7 @@ import json
 import pytest
 import respx
 
-from discogs_sdk import Track
+from discogs_sdk import Price, Track
 from discogs_sdk._exceptions import NotFoundError
 from discogs_sdk.models.release import (
     UserReleaseRating,
@@ -147,6 +147,16 @@ class TestReleasePriceSuggestions:
         assert result["Mint (M)"].value == 25.00
         with pytest.raises(KeyError):
             result["No Such Condition"]
+
+    def test_price_suggestions_keep_the_mapping_sent(self, client, respx_mock):
+        body = {"Mint (M)": {"currency": "USD", "value": 25.00}}
+        respx_mock.get("/marketplace/price_suggestions/400027").mock(
+            return_value=respx.MockResponse(200, json=body)
+        )
+        result = client.releases.get(400027).price_suggestions.get()
+        assert result.raw == body
+        assert result.model_extra == body
+        assert isinstance(result.conditions["Mint (M)"], Price)
 
 
 class TestReleaseMarketplaceStats:
