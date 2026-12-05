@@ -13,7 +13,7 @@ from discogs_sdk._experimental_types import ReleasesAddedSince
 
 if TYPE_CHECKING:
     from discogs_sdk._async._client import AsyncDiscogs
-    from discogs_sdk._events import RequestEvent
+    from discogs_sdk._base_client import SendCount
     from discogs_sdk.models.release import Release
 
 # Search parameters releases_added_since() sets itself: another value would
@@ -116,15 +116,15 @@ async def releases_added_since(
     # The last release with a date_added: under the assumed sort, the oldest yet.
     previous: tuple[Release, datetime] | None = None
     page = 1
-    with client._collect_events() as events:
+    with client._count_sends() as count:
         while True:
-            if _capped(events, max_requests):
+            if _capped(count, max_requests):
                 return ReleasesAddedSince(found, complete=False)
             result = await client.search(**params, page=page).fetch()
             for item in result.items:
                 if item.id in seen:
                     continue
-                if _capped(events, max_requests):
+                if _capped(count, max_requests):
                     return ReleasesAddedSince(found, complete=False)
                 if True:  # ASYNC
                     release = await client.releases.get(item.id)
@@ -159,17 +159,9 @@ def _cutoff(since: date | datetime) -> datetime:
     raise TypeError(f"since must be a date or datetime, got {type(since).__name__}")
 
 
-def _capped(events: list[RequestEvent], max_requests: int | None) -> bool:
-    """Whether the sends behind *events* have reached *max_requests*."""
-    if max_requests is None:
-        return False
-    # A loop rather than sum() over a generator, which ast.unparse wraps in
-    # parentheses that ruff then rejects in the generated sync module.
-    sends = 0
-    for event in events:
-        if event.source == "network":
-            sends += event.attempts
-    return sends >= max_requests
+def _capped(count: SendCount, max_requests: int | None) -> bool:
+    """Whether the sends in *count* have reached *max_requests*."""
+    return max_requests is not None and count.sends >= max_requests
 
 
 def _unsorted(
