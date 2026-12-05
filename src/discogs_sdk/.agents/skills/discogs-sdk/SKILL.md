@@ -17,7 +17,8 @@ skill ships inside the installed package, so it matches that version.
    `import discogs_sdk`. Never mix in python3-discogs-client idioms (`discogs_client.Client`, `d.release(id)`,
    `.page(1)`, `.data`).
 2. **One client per program, not per request.** `with Discogs() as client:` or `async with AsyncDiscogs() as client:`.
-   Take the token from `DISCOGS_TOKEN`; never hard-code it.
+   Take the token from `DISCOGS_TOKEN`; never hard-code it. Discogs rejects every request without credentials (401,
+   `AuthenticationError`).
 3. **Lazy loading.** `.get()` sends no request. Catch `NotFoundError` around resolution (the first data access, or a
    subscription in the sync client where the model supports it), not around `.get()`. Sub-resource accessors such as
    `.rating` or `.releases` do not fetch the parent. See

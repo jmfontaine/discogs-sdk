@@ -1,5 +1,7 @@
 # Authentication
 
+Discogs rejects every request that carries no credentials, so a client needs one of the modes below.
+
 Set your personal access token from [your Discogs developer settings](https://www.discogs.com/settings/developers) as an environment variable:
 
 ```bash
@@ -26,7 +28,8 @@ when the client is constructed, and only that mode's credentials are used. The p
    variable, but an unrelated environment token never takes over.
 3. Explicit `consumer_key`/`consumer_secret` select consumer auth, without borrowing environment access tokens.
 4. With no auth arguments, the environment resolves the mode: `DISCOGS_TOKEN`, then a complete OAuth set, then
-   `DISCOGS_CONSUMER_KEY`/`DISCOGS_CONSUMER_SECRET`, then unauthenticated.
+   `DISCOGS_CONSUMER_KEY`/`DISCOGS_CONSUMER_SECRET`. With none of them the SDK attaches no credentials and `auth_mode`
+   is `"none"`.
 
 An explicitly selected but incomplete credential set raises `ValueError` rather than quietly falling back to a
 different account or mode. [OAuth 1.0a](#oauth-10a) below walks through obtaining OAuth access-token credentials.
@@ -37,23 +40,25 @@ different account or mode. [OAuth 1.0a](#oauth-10a) below walks through obtainin
 
 ## What each mode can reach
 
-| Credentials | Rate limit | Image URLs | User-scoped access |
-|---|---|---|---|
-| None | 25/min | Resource reads only | No |
-| Consumer key/secret only | 60/min | Yes | No |
-| Personal token | 60/min | Yes | Yes (token holder only) |
-| Full OAuth | 60/min | Yes | Yes (any authorized user) |
+| Credentials | User-scoped access |
+|---|---|
+| Consumer key/secret only | No |
+| Personal token | Yes (token holder only) |
+| Full OAuth | Yes (any authorized user) |
 
 User-scoped access means acting as an account: reading its private collection or wantlist, every collection folder
 beyond 0 ("All") and its private notes, writing to its collection or wantlist, its marketplace orders and listing
 writes, and `client.user.identity()`. A public collection's folder 0 and a public wantlist stay readable without it.
-Consumer credentials identify your application, not a user, so they raise the rate limit and unlock image URLs but
-reach none of those. A personal token acts as the one account that generated it, with everything that account can do.
-OAuth acts as whichever user authorized your application.
+Consumer credentials identify your application, not a user, so they reach none of those. A personal token acts as the
+one account that generated it, with everything that account can do. OAuth acts as whichever user authorized your
+application.
 
-Without credentials, image URLs come back on resource reads such as `client.releases.get(352665)`, but search results
-carry empty `cover_image` and `thumb` strings. The rate limits are moving averages over 60 seconds; see
-[Errors and retries](errors-and-retries.md#rate-limits-and-retries) for how the SDK handles a 429.
+Every mode gets the same rate limit, 60 requests per minute as a moving average over 60 seconds, and the same image
+URLs; see [Errors and retries](errors-and-retries.md#rate-limits-and-retries) for how the SDK handles a 429.
+
+A request with no credentials gets a 401, which the SDK raises as `AuthenticationError`. The client itself still
+constructs: the error comes from the first request it sends, so after a lazy `.get()` it is raised on the first data
+attribute access.
 
 ## The selected mode
 
@@ -74,6 +79,7 @@ print(mode)  # "consumer"
 
 It reflects only the credentials the SDK attaches. Authentication configured on an injected `http_client` is not
 counted: a client given no credentials of its own reports `"none"` even when the injected client authenticates.
+Without such a client, `"none"` means Discogs rejects every request.
 
 ## The authenticated user
 

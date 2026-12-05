@@ -22,7 +22,7 @@ release = client.releases.get(352665)  # The Downward Spiral
 print(f"{release.title} ({release.year})")
 print(f"Artists: {[a.name for a in release.artists or []]}")
 
-# Community rating (no auth required).
+# Community rating.
 community = client.releases.get(352665).rating.get()
 print(f"Average: {community.rating.average}, Count: {community.rating.count}")
 

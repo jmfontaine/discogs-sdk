@@ -17,7 +17,7 @@ Inside `cache_only()` nothing is sent and the call raises `CacheMissError`.
 
 Entries are keyed by method, fully resolved URL, the effective `Accept` representation, and a non-reversible digest of
 the selected mode's credentials, so two clients sharing one cache — or one SQLite directory — never serve each other's
-private responses, and unauthenticated traffic gets its own namespace. No token or secret is stored in a key.
+private responses, and a client without SDK credentials gets its own namespace. No token or secret is stored in a key.
 
 Job status reads, `client.exports.get(id)` and `client.uploads.get(id)`, are never cached: each one reaches the API and
 stores nothing, so a polling loop sees the job finish. A resolved proxy keeps its data, though, so poll with a new

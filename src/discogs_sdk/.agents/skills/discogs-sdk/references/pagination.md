@@ -6,9 +6,9 @@
 
 Paginated methods (`search()` and the `.list()` methods returning `SyncPage`/`AsyncPage`) fetch pages on demand. Each
 page starts a logical GET: a cache hit sends no network request, and retries can send several. Each network attempt
-consumes the applicable budget (60/min authenticated, 25/min anonymous). These methods accept `per_page`, have no
-`len()` or slicing, and populate `total_items`/`total_pages` from the first fetched response when it supplies them.
-`collection.folders.list()` and `collection.fields.list()` each make one logical GET and return a plain list.
+counts against the rate limit (60/min). These methods accept `per_page`, have no `len()` or slicing, and populate
+`total_items`/`total_pages` from the first fetched response when it supplies them. `collection.folders.list()` and
+`collection.fields.list()` each make one logical GET and return a plain list.
 
 Retries follow the client's `max_retries`: a page that keeps failing with a retryable error sends up to
 `max_retries + 1` attempts, four by default (see [Errors and retries](errors-and-retries.md#rate-limits-and-retries)).

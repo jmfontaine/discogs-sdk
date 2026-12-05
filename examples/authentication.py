@@ -25,7 +25,7 @@ client.close()  # release the client's connections once you are done with it
 # ━━ 2. Consumer key / secret (no user context) ━━━━━━━━━━━━━━━━━━━━
 # Register your app at https://www.discogs.com/settings/developers
 # This identifies your app but does NOT act on behalf of any user.
-# Read-only access to public data with higher rate limits than anonymous.
+# Read-only access to public data; nothing that belongs to a user account.
 client = Discogs(
     consumer_key="YOUR_CONSUMER_KEY",
     consumer_secret="YOUR_CONSUMER_SECRET",

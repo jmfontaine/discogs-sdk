@@ -77,7 +77,6 @@ just update-api-docs       # Compare reference/discogs_api/ with the official re
 
 # Against the live Discogs API (not part of pull request CI)
 just test-integration      # Authenticated integration tests (needs DISCOGS_TOKEN)
-just test-unauthenticated  # Integration tests that use no credentials
 just verify-oauth          # Walk through the OAuth flow interactively
 
 # Maintenance
@@ -164,14 +163,14 @@ network.
 
 ### Integration tests
 
-Integration tests run against the real Discogs API. They are excluded from `just test` and only run explicitly:
+Integration tests run against the real Discogs API, which rejects every request without credentials. They are excluded
+from `just test` and only run explicitly:
 
 ```bash
-just test-integration      # Authenticated tests: personal token, and OAuth when its tokens are set
-just test-unauthenticated  # Tests that send no credentials at all
+just test-integration      # Personal token, and OAuth when its tokens are set
 ```
 
-`just test-integration` needs `DISCOGS_TOKEN`; `just test-unauthenticated` needs nothing.
+`just test-integration` needs `DISCOGS_TOKEN`.
 
 **Use a disposable test account.** Some of these tests mutate account data: they add and remove collection
 instances, wantlist entries and folders. They only touch what they create and skip a wantlist entry that already
@@ -245,14 +244,12 @@ From then on, `just test-integration` automatically runs both the personal token
 
 #### Rate limits
 
-The Discogs API allows 60 authenticated requests per minute, and 25 per minute per IP address without credentials.
+The Discogs API allows 60 requests per minute.
 
-- The authenticated suite has 32 tests sharing one session-scoped client, and `tests/integration/conftest.py` budgets
-  it at under 40 calls. Every read-back of a write polls through `eventually()`, though, which retries its check (up
-  to six attempts, each of which can send several requests, as `tests/integration/test_wantlist.py` explains) while
-  the write is not yet visible, so a slow run spends more. Avoid running the suite in a tight loop.
-- **Keep the two recipes apart.** The anonymous limit is per IP and the authenticated calls use it up, so running
-  `just test-unauthenticated` within a minute of `just test-integration` makes the anonymous tests fail with 429.
+The authenticated suite has 32 tests sharing one session-scoped client, and `tests/integration/conftest.py` budgets it
+at under 40 calls. Every read-back of a write polls through `eventually()`, though, which retries its check (up to six
+attempts, each of which can send several requests, as `tests/integration/test_wantlist.py` explains) while the write is
+not yet visible, so a slow run spends more. Avoid running the suite in a tight loop.
 
 ## Code style
 
