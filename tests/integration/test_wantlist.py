@@ -8,10 +8,13 @@ run that dies between the create and the tagging update; that entry stays
 untagged, and the next run skips this test rather than touch it.
 
 The wantlist has no read for a single want, so finding one means scanning the
-listing. The test scans once before the create and once to confirm it, and
-polls in between with one request per attempt: with ``n`` wants after the create
-that is at most ``2 * ceil(n / 100) + 6`` reads (48 for 2,001 wants), plus the
-create, the tagging update and the delete.
+listing. The test scans once before the create, then polls with one request per
+attempt until the count rises, and scans again to confirm. The count can rise
+before the listing shows the want, so a scan that misses it is repeated on the
+next attempt, as long as the rescan fits the budget: with ``n`` wants after the
+create, at most ``2 * ceil(n / 100) + 6`` reads (48 for 2,001 wants), plus the
+create, the tagging update and the delete. A wantlist that fits in one page can
+rescan on every attempt; a larger one fails after its first scan instead.
 """
 
 import math
@@ -56,30 +59,54 @@ class TestWantlistCRUD:
             )
         # Overwriting the debris leaves the count where it was.
         expected = before if existing is not None else before + 1
+        scan_cost = math.ceil(expected / FULL_PAGE)
+        budget = 2 * scan_cost + ATTEMPTS
+        attempts = 0
+        counted = False  # the count has reached `expected`
+        listed: list[int] = []  # what the last scan showed, ours excluded
+        listed_total: int | None = None
+
+        def last_listing() -> str:
+            if not counted:
+                return f"the count never reached {expected}"
+            shown = ", ".join(str(want_id) for want_id in listed[:10])
+            if len(listed) > 10:
+                shown += f" and {len(listed) - 10} more"
+            return (
+                f"the count reached {expected}, but the last listing counted "
+                f"{listed_total} wants and showed {shown or 'none'}"
+            )
 
         def visible() -> bool:
-            # Assumes nobody else writes to this account while the suite runs, so
-            # a count that reached `expected` means our want has landed.
-            nonlocal reads
-            # Page 1 of size 1 carries the total: a lagging write costs one
-            # request per attempt instead of a rescan.
-            probe = wantlist.list(per_page=1)
-            next(probe, None)
-            reads += 1
-            if probe.total_items is None or probe.total_items < expected:
-                return False
-            confirm = wantlist.list(per_page=FULL_PAGE)
-            found = any(want.id == CRUD_RELEASE_ID for want in confirm)
-            reads += confirm.page or 1
-            if not found:
-                # Rescanning on every later attempt would blow the budget, so
-                # stop here; the delete in `finally` still runs.
+            nonlocal reads, attempts, counted, listed_total
+            attempts += 1
+            if not counted:
+                # Page 1 of size 1 carries the total: while the write lags, an
+                # attempt costs one request instead of a scan.
+                probe = wantlist.list(per_page=1)
+                next(probe, None)
+                reads += 1
+                if probe.total_items is None or probe.total_items < expected:
+                    return False
+                counted = True
+            scan = wantlist.list(per_page=FULL_PAGE)
+            listed.clear()
+            found = False
+            for want in scan:
+                if want.id == CRUD_RELEASE_ID:
+                    found = True
+                    break
+                listed.append(want.id)
+            reads += scan.page or 1
+            listed_total = scan.total_items
+            if not found and attempts < ATTEMPTS and reads + scan_cost > budget:
+                # The delete in `finally` still runs.
                 pytest.fail(
-                    f"The wantlist count reached {expected} but release "
-                    f"{CRUD_RELEASE_ID} is not listed: either the count leads the "
-                    "listing after a write, or something else wrote to the wantlist"
+                    f"Release {CRUD_RELEASE_ID} is not listed yet and another "
+                    f"scan would exceed the budget of {budget} reads; "
+                    f"{last_listing()}"
                 )
-            return True
+            return found
 
         want = wantlist.create(release_id=CRUD_RELEASE_ID)
 
@@ -90,12 +117,12 @@ class TestWantlistCRUD:
             assert isinstance(want, Want)
             assert want.id == CRUD_RELEASE_ID
             assert tagged.notes == WANT_MARKER
-            # The write has been observed to lag behind the next read.
+            # The write has been observed to lag behind the next read, and the
+            # listing to lag behind the count.
             assert eventually(visible, attempts=ATTEMPTS), (
                 f"Release {CRUD_RELEASE_ID} never showed up in the wantlist "
-                "after being added"
+                f"after being added; {last_listing()}"
             )
-            budget = 2 * math.ceil(expected / FULL_PAGE) + ATTEMPTS
             assert reads <= budget, (
                 f"{reads} wantlist reads for {expected} wants, over the budget of "
                 f"{budget}; did something else write to the wantlist mid-run?"
