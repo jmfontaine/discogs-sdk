@@ -668,6 +668,50 @@ class TestWantlistLifecycle:
             assert listing.call_count == 8
         assert sleeps == [10.0] * 5
 
+    def test_rescans_are_sized_by_the_listing_they_last_saw(self, client, sleeps):
+        """Wants added mid-run make each scan longer than the budget assumed."""
+        second_page = f"https://api.discogs.com{WANTLIST_PATH}?page=2&per_page=100"
+        grown = (
+            make_paginated_response(
+                "wants", [{"id": 1}], pages=2, total_items=102, next_url=second_page
+            ),
+            make_paginated_response(
+                "wants", [{"id": 2}], page=2, pages=2, total_items=102
+            ),
+        )
+        with mock_router() as router:
+            listing = router.get(WANTLIST_PATH).mock(
+                side_effect=in_turn(
+                    # 99 wants before the create, so a budget of 8 reads.
+                    make_paginated_response("wants", [], total_items=99),
+                    make_paginated_response("wants", [], total_items=100),
+                    make_paginated_response("wants", [], total_items=100),
+                    # Two more wants arrive: every later scan reads two pages.
+                    *grown,
+                    *grown,
+                )
+            )
+            router.put(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(
+                201, json={"id": CRUD_RELEASE_ID, "notes": ""}
+            )
+            router.post(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(
+                200, json=LEFTOVER_WANT
+            )
+            deleted = router.delete(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(204)
+
+            with pytest.raises(
+                Failed, match="another scan would exceed the budget of 8 reads"
+            ):
+                wantlist_workflow.TestWantlistCRUD().test_add_list_delete(
+                    client, USERNAME
+                )
+
+            assert deleted.call_count == 1
+            # Pre-check, probe, a one-page scan, then two two-page scans: a
+            # third would reach 9 reads.
+            assert listing.call_count == 7
+        assert sleeps == [10.0, 10.0]
+
     def test_large_wantlist_lagging_the_count_fails_after_one_scan(
         self, client, sleeps
     ):

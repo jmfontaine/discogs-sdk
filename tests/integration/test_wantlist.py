@@ -11,10 +11,11 @@ The wantlist has no read for a single want, so finding one means scanning the
 listing. The test scans once before the create, then polls with one request per
 attempt until the count rises, and scans again to confirm. The count can rise
 before the listing shows the want, so a scan that misses it is repeated on the
-next attempt, as long as the rescan fits the budget: with ``n`` wants after the
-create, at most ``2 * ceil(n / 100) + 6`` reads (48 for 2,001 wants), plus the
-create, the tagging update and the delete. A wantlist that fits in one page can
-rescan on every attempt; a larger one fails after its first scan instead.
+next attempt, as long as the rescan, sized by the count the last scan reported,
+fits the budget: with ``n`` wants after the create, at most
+``2 * ceil(n / 100) + 6`` reads (48 for 2,001 wants), plus the create, the
+tagging update and the delete. A wantlist that fits in one page can rescan on
+every attempt, a larger one fewer times, and one of 2,001 wants not at all.
 """
 
 import math
@@ -99,7 +100,10 @@ class TestWantlistCRUD:
                 listed.append(want.id)
             reads += scan.page or 1
             listed_total = scan.total_items
-            if not found and attempts < ATTEMPTS and reads + scan_cost > budget:
+            # Size the next scan by what this one reported: a want added by
+            # someone else adds a page the pre-create count did not foresee.
+            next_scan = max(scan_cost, math.ceil((listed_total or 0) / FULL_PAGE))
+            if not found and attempts < ATTEMPTS and reads + next_scan > budget:
                 # The delete in `finally` still runs.
                 pytest.fail(
                     f"Release {CRUD_RELEASE_ID} is not listed yet and another "
