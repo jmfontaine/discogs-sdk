@@ -27,10 +27,13 @@ and `exports.download()` are cached as usual.
 A successful write (`POST`, `PUT` or `DELETE` with a 2xx answer) clears the whole response cache, so no entry cached
 before the write is served after it: not the written URL, not a list page, not a related folder or count. The rule
 holds inside `no_cache()` too, and a cache shared between clients is cleared for all of them; entries are refetched on
-demand, which costs requests. A failed write leaves the cache alone, and a cache that fails to clear is logged without
+demand, which costs requests. A read sent before the clear and answered after it, from another task, thread or client
+sharing the cache, returns its response but does not store it, and its `RequestEvent` reports `stored=False`; no read
+waits for another to finish. A failed write leaves the cache alone, and a cache that fails to clear is logged without
 failing the write. Proxies and pages already resolved keep their in-memory data, so fetch a new proxy or iterate again
 to see the change. Discogs itself may take a while to show a write, and a refetch made in that window caches what it
-returned.
+returned. Processes sharing one SQLite file do not see each other's clears this way: a read in one process can still
+store what it fetched before another process cleared the file.
 
 A write that fails ambiguously (a timeout, a dropped connection, a 5xx) leaves the cache alone too, and it may still
 have taken effect. To settle it, poll for a bounded time with a new proxy or a new `.list()` iterator inside
@@ -65,11 +68,12 @@ so the response still reaches you. Using the cache after it has been closed rais
 reports it as a `CacheError` chained to it, with `path` `None`). The database runs in WAL mode, so `cache.db-wal` and
 `cache.db-shm` may appear next to `cache.db`.
 
-`client.clear_cache()` purges every entry and returns `None`. A purge you ask for is the exception to the rule
-above: when the backend cannot carry it out, such as a locked or corrupt SQLite database, `clear_cache()` raises
-`CacheError`, chained to the backend's error, and the entries stay as they were. `exc.path` names the database file
-(`None` for a backend without one) and `exc.operation` the step that failed. The SDK never deletes or recreates the
-file for you:
+`client.clear_cache()` purges every entry and returns `None`. Like the clear after a write, it keeps reads already in
+flight from storing what they fetched; calling the backend's own `clear()` purges the entries but does not. A purge
+you ask for is the exception to the rule above: when the backend cannot carry it out, such as a locked or corrupt
+SQLite database, `clear_cache()` raises `CacheError`, chained to the backend's error, and the entries stay as they
+were. `exc.path` names the database file (`None` for a backend without one) and `exc.operation` the step that failed.
+The SDK never deletes or recreates the file for you:
 
 ```python
 from discogs_sdk import CacheError, Discogs

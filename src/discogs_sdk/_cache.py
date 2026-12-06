@@ -13,6 +13,7 @@ import time
 import weakref
 from abc import ABC, abstractmethod
 from pathlib import Path
+from typing import Any, Self
 
 from discogs_sdk._exceptions import CacheError
 
@@ -111,6 +112,26 @@ def _secure_database(path: Path) -> None:
             os.close(fd)
 
 
+class _ClearFence:
+    """Orders the SDK's clears of one cache against the stores of reads in flight.
+
+    A read notes ``generation`` before it sends and stores its response only if
+    the number is unchanged; a clear moves it on. Both happen under ``lock``, so
+    a read sent before a clear and answered after it never stores pre-clear data.
+    """
+
+    __slots__ = ("generation", "lock")
+
+    def __init__(self) -> None:
+        self.generation = 0
+        self.lock = threading.Lock()
+
+    def __reduce__(self) -> tuple[type[_ClearFence], tuple[()]]:
+        # A lock cannot be pickled, and a copy of a cache is a separate cache with
+        # no read in flight, so a pickled or deep-copied fence starts afresh.
+        return (_ClearFence, ())
+
+
 class ResponseCache(ABC):
     """Abstract base for response caches.
 
@@ -128,7 +149,21 @@ class ResponseCache(ABC):
     thread, and concurrent requests overlap. A backend must therefore be
     thread-safe even when only one async client uses it; the built-in ones take
     a lock.
+
+    Every client sharing an instance keeps a read that was sent before one of
+    the clients cleared it (``clear_cache()``, or the clear after a successful
+    write) from storing its response, so a backend needs nothing for that. A
+    ``clear()`` called on the backend directly is not one of those clears.
     """
+
+    _clear_fence: _ClearFence
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> Self:
+        cache = super().__new__(cls)
+        # Set here, not in __init__, so a subclass that never calls
+        # super().__init__() gets one too.
+        cache._clear_fence = _ClearFence()
+        return cache
 
     def __init__(self, ttl: float) -> None:
         self._ttl = ttl
@@ -168,6 +203,45 @@ class ResponseCache(ABC):
     @abstractmethod
     def close(self) -> None:
         """Release resources. No-op if not applicable."""
+
+
+def clear_generation(cache: ResponseCache) -> int:
+    """Return the number a read notes before it sends, for ``store_unless_cleared``."""
+    return cache._clear_fence.generation
+
+
+def store_unless_cleared(
+    cache: ResponseCache,
+    generation: int,
+    key: str,
+    status_code: int,
+    headers: dict[str, str],
+    body: bytes,
+) -> bool:
+    """Store a response unless *cache* was cleared since *generation* was noted.
+
+    Return whether ``set()`` was called; an exception it raises propagates.
+    """
+    fence = cache._clear_fence
+    with fence.lock:
+        if fence.generation != generation:
+            return False
+        cache.set(key, status_code, headers, body)
+    return True
+
+
+def clear_fenced(cache: ResponseCache) -> None:
+    """Clear *cache*, and keep every read sent before this call from storing.
+
+    The generation moves before ``clear()`` runs, so a clear that raises still
+    keeps those reads out: what it failed to drop may be stale already, and no
+    more pre-clear data should join it. An exception ``clear()`` raises
+    propagates.
+    """
+    fence = cache._clear_fence
+    with fence.lock:
+        fence.generation += 1
+        cache.clear()
 
 
 class MemoryCache(ResponseCache):
