@@ -1,6 +1,6 @@
-"""Helpers that depend on undocumented Discogs API behaviour.
+"""Helpers that combine endpoint calls for common use cases.
 
-Re-exported by ``discogs_sdk.experimental``; see that module for the terms.
+Re-exported by ``discogs_sdk.helpers``; see that module for the terms.
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, time
 from typing import TYPE_CHECKING, Any
 
 from discogs_sdk._exceptions import DiscogsError
-from discogs_sdk._experimental_types import ReleasesAddedSince
+from discogs_sdk._helpers_types import ReleasesAddedSince
 
 if TYPE_CHECKING:
     from discogs_sdk._async._client import AsyncDiscogs
@@ -30,23 +30,23 @@ async def releases_added_since(
 ) -> ReleasesAddedSince:
     """Find the releases matching *search_params* added to Discogs since *since*.
 
-    Experimental: the result is complete only while Discogs keeps honouring an
-    undocumented sort order, so this function may change or be removed without
-    a deprecation period. It follows the rules for undocumented behaviour in the
-    SDK's design principles:
+    It follows the rules for helpers in the SDK's design principles:
     https://github.com/jmfontaine/discogs-sdk/blob/main/README.md#design-principles
 
     Discogs has no date filter, and search results carry no ``date_added``. This
     searches with ``type="release"``, ``sort="date_added"`` and
-    ``sort_order="desc"``, which Discogs answers newest-added first without
-    documenting it, one page at a time through ``fetch()``. It looks up each
-    result in order with ``client.releases.get()`` to read its ``date_added``,
-    keeps the releases added at or after *since*, and stops at the first one
-    added before it. Every returned release therefore has a verified
-    ``date_added``, and nothing added before *since* is returned. What the scan
-    cannot see is a newer release that Discogs sorts after the first older one:
-    completeness assumes the sort holds. A looked-up ``date_added`` newer than
-    the one before it shows that it does not, and raises ``DiscogsError``.
+    ``sort_order="desc"``, newest-added first, one page at a time through
+    ``fetch()``. It looks up each result in order with ``client.releases.get()``
+    to read its ``date_added``, keeps the releases added at or after *since*,
+    and stops at the first one added before it. Every returned release
+    therefore has a verified ``date_added``, and nothing added before *since* is
+    returned.
+
+    Completeness rests on an assumption: the search sorts by the same
+    ``date_added`` that a release lookup returns, and the order holds across
+    pages. A newer release that Discogs sorts after the first older one would go
+    unseen. A looked-up ``date_added`` newer than the one before it shows that
+    the assumption does not hold, and raises ``DiscogsError``.
 
     A looked-up release without a ``date_added`` is skipped and does not end the
     scan. A release listed twice, because results shifted between pages, is
@@ -171,6 +171,6 @@ def _unsorted(
         f"Search results are not sorted by date_added, newest first: release "
         f"{release.id} (added {added.isoformat()}) comes after release "
         f"{previous.id} (added {previous_added.isoformat()}). "
-        "releases_added_since() depends on this undocumented sort order of "
-        "/database/search, so it cannot return a trustworthy result."
+        "releases_added_since() assumes /database/search sorts by the date_added "
+        "a release lookup returns, so it cannot return a trustworthy result."
     )

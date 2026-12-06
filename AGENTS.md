@@ -150,10 +150,10 @@ How to run the tests is in [CONTRIBUTING.md](CONTRIBUTING.md#testing). The invar
 ## Design Decisions
 
 The "Design principles" section of README.md states what the SDK may normalize, which calls it may combine, and
-that it never invents data or depends on undocumented API behaviour outside `discogs_sdk.experimental`. Check every
-new feature against it. A helper in `experimental` (async source in `_async/_experimental.py`, shared result types in
-`_experimental_types.py`) is reached only through that module, never exported from `__init__.py`, and its docstring
-links the principles section.
+that it never invents data or depends on undocumented API behaviour, in endpoint methods and helpers alike. Check every
+new feature against it. A helper (async source in `_async/_helpers.py`, shared result types in `_helpers_types.py`)
+is reached only through `discogs_sdk.helpers`, never exported from `__init__.py`; its docstring links the principles
+section, and states any assumption its result rests on.
 
 ### Field Aliases
 
