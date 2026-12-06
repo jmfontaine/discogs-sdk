@@ -372,20 +372,21 @@ class TestSQLiteCacheClosed:
 
 
 class TestSQLiteCacheErrors:
-    """A failing database degrades to misses and skipped stores; ``clear`` raises."""
+    """A failing database degrades ``get`` to misses; ``set`` and ``clear`` raise."""
 
-    def test_set_while_locked_skips_the_store(
-        self, tmp_path, caplog, fast_sqlite_busy_timeout
+    def test_set_while_locked_raises_and_stores_nothing(
+        self, tmp_path, fast_sqlite_busy_timeout
     ):
         cache = SQLiteCache(ttl=60, cache_dir=tmp_path)
-        caplog.set_level(logging.WARNING, logger="discogs_sdk")
-        with exclusive_lock(tmp_path):
+        with exclusive_lock(tmp_path), pytest.raises(CacheError) as exc_info:
             cache.set("GET:http://x/1", 200, {}, b"a")
-            # The failed write was rolled back, so this connection holds no lock.
-            assert cache._db is not None
-            assert not cache._db.in_transaction
-        assert "database is locked" in caplog.text
-        assert str(tmp_path / "cache.db") in caplog.text
+        assert exc_info.value.path == tmp_path / "cache.db"
+        assert exc_info.value.operation == "store an entry"
+        assert "database is locked" in str(exc_info.value)
+        assert isinstance(exc_info.value.__cause__, sqlite3.OperationalError)
+        # The failed write was rolled back, so this connection holds no lock.
+        assert cache._db is not None
+        assert not cache._db.in_transaction
         assert cache.get("GET:http://x/1") is None
         cache.set("GET:http://x/1", 200, {}, b"b")
         assert cache.get("GET:http://x/1") == (200, {}, b"b")
@@ -427,7 +428,9 @@ class TestSQLiteCacheErrors:
         (tmp_path / "cache.db").write_bytes(b"this is not a database" * 64)
         with caplog.at_level(logging.WARNING, logger="discogs_sdk"):
             cache = SQLiteCache(ttl=60, cache_dir=tmp_path)
-            cache.set("GET:http://x/1", 200, {}, b"a")
+            with pytest.raises(CacheError, match="file is not a database") as exc_info:
+                cache.set("GET:http://x/1", 200, {}, b"a")
+            assert isinstance(exc_info.value.__cause__, sqlite3.DatabaseError)
             assert cache.get("GET:http://x/1") is None
             with pytest.raises(CacheError, match="file is not a database"):
                 cache.clear()
@@ -637,13 +640,20 @@ class TestSQLiteCachePermissions:
     @pytest.mark.skipif(
         os.name == "posix" and os.geteuid() == 0, reason="root ignores file modes"
     )
-    def test_read_only_database_still_degrades(self, tmp_path, caplog):
+    def test_store_on_a_read_only_database_raises(self, tmp_path, caplog):
         _opened(tmp_path).close()
         (tmp_path / "cache.db").chmod(0o400)
-        caplog.set_level(logging.WARNING, logger="discogs_sdk")
         cache = SQLiteCache(ttl=60, cache_dir=tmp_path)
-        cache.set("GET:http://x/1", 200, {}, b"a")
-        assert "readonly database" in caplog.text
+        with pytest.raises(CacheError) as exc_info:
+            cache.set("GET:http://x/1", 200, {}, b"a")
+        assert exc_info.value.path == tmp_path / "cache.db"
+        assert exc_info.value.operation == "store an entry"
+        assert "readonly database" in str(exc_info.value)
+        assert isinstance(exc_info.value.__cause__, sqlite3.Error)
+        assert cache._db is not None
+        assert not cache._db.in_transaction
+        # Reads still degrade to misses rather than raising.
+        caplog.set_level(logging.WARNING, logger="discogs_sdk")
         assert cache.get("GET:http://x/1") is None
         cache.close()
 

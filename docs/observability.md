@@ -30,7 +30,7 @@ keep it cheap and never block in it, because the async client calls it from the 
 | `source` | `"network"`, `"cache"` or `"miss"` |
 | `elapsed_ms` | Final network attempt, or the cache lookup (`0.0` for a miss that needed no lookup) |
 | `attempts` | Network attempts sent for this call, failed ones included, at most `max_retries + 1` (`1` = no retry, `4` = the default limit reached); `0` on a cache hit or a miss |
-| `stored` | Whether this call wrote the response to the cache; a body the SDK parses is written only once it has parsed, and a read still in flight when the cache was cleared writes nothing |
+| `stored` | Whether this call wrote the response to the cache; a body the SDK parses is written only once it has parsed, a read still in flight when the cache was cleared writes nothing, and a store the cache raised on (logged as a warning) counts as nothing written |
 | `ratelimit` | `RateLimit` from the response; always `None` without a live response |
 | `error` | Class name of the exception the call raises when there is no response (`"DiscogsConnectionError"`, `"CacheMissError"`); `None` otherwise, an error status included |
 

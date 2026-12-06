@@ -89,11 +89,12 @@ class CacheError(DiscogsError):
 
     Raised by a request that needs the built-in ``SQLiteCache`` when it cannot be
     opened (its directory cannot be created, ``cache.db`` is refused, or SQLite
-    cannot connect), and by ``clear_cache()`` when the backend could not purge
-    its entries, which are then left as they were. ``__cause__`` holds the
-    underlying error. Once open, lookups and stores never raise it: a failing
-    cache degrades to a miss or a skipped store, so a request that succeeded
-    still returns.
+    cannot connect), by ``clear_cache()`` when the backend could not purge its
+    entries, which are then left as they were, and by ``SQLiteCache.set()`` when
+    it could not store an entry. ``__cause__`` holds the underlying error. Once
+    the cache is open, a request never raises it: a failing lookup degrades to a
+    miss, and the client logs a failed store as a warning, still returns the
+    response and reports ``stored=False`` in its ``RequestEvent``.
 
     Attributes:
         operation: What failed, such as ``"clear the cache"``; ``None`` when not
