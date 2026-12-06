@@ -35,11 +35,28 @@ logger = logging.getLogger("discogs_sdk")
 DEFAULT_BASE_URL = "https://api.discogs.com"
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_CACHE_TTL = 3600.0
-# Event lists collecting what each client emits in the current execution context,
-# as (id(client), events) pairs. A ContextVar, like the cache scopes, so one task's
-# or thread's collector never sees another's requests.
-_EVENT_COLLECTORS: ContextVar[tuple[tuple[int, list[RequestEvent]], ...]] = ContextVar(
-    "discogs_sdk_event_collectors", default=()
+
+
+class SendCount:
+    """Running count of the network sends a client made inside a scope.
+
+    ``sends`` sums ``attempts`` over the ``"network"`` events observed, retries
+    included; cache hits and refused cache-only lookups add nothing. Mutable, so
+    that tasks started inside the scope, which run in a copy of the context,
+    still add to the same count.
+    """
+
+    __slots__ = ("sends",)
+
+    def __init__(self) -> None:
+        self.sends = 0
+
+
+# Send counts open in the current execution context, as (id(client), count)
+# pairs. A ContextVar, like the cache scopes, so one task's or thread's count
+# never includes another's requests.
+_SEND_COUNTS: ContextVar[tuple[tuple[int, SendCount], ...]] = ContextVar(
+    "discogs_sdk_send_counts", default=()
 )
 # Statuses worth retrying when replaying the request cannot duplicate an effect.
 _RETRY_STATUSES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
@@ -494,31 +511,33 @@ class BaseClient:
         return self._ratelimit
 
     def _observe(self, event: RequestEvent) -> None:
-        """Record *event*'s rate limit, hand it to every collector active for this
-        client in the current context, then to the ``on_request`` callback."""
+        """Record *event*'s rate limit, add its network sends to every count open
+        for this client in the current context, then hand it to the
+        ``on_request`` callback."""
         if event.ratelimit is not None:
             self._ratelimit = event.ratelimit
-        for client_id, events in _EVENT_COLLECTORS.get():
-            if client_id == id(self):
-                events.append(event)
+        if event.source == "network":
+            for client_id, count in _SEND_COUNTS.get():
+                if client_id == id(self):
+                    count.sends += event.attempts
         if self._on_request is not None:
             self._on_request(event)
 
     @contextmanager
-    def _collect_events(self) -> Generator[list[RequestEvent]]:
-        """Collect the ``RequestEvent``s this client emits inside the block.
+    def _count_sends(self) -> Generator[SendCount]:
+        """Count the network sends this client makes inside the block.
 
-        Only requests made in the current execution context are collected, those
+        Only requests made in the current execution context are counted, those
         of tasks it starts included, since they inherit it; other tasks and
         threads using the same client are not. Scopes nest, and ``on_request``
         still receives every event.
         """
-        events: list[RequestEvent] = []
-        token = _EVENT_COLLECTORS.set((*_EVENT_COLLECTORS.get(), (id(self), events)))
+        count = SendCount()
+        token = _SEND_COUNTS.set((*_SEND_COUNTS.get(), (id(self), count)))
         try:
-            yield events
+            yield count
         finally:
-            _EVENT_COLLECTORS.reset(token)
+            _SEND_COUNTS.reset(token)
 
     def _build_auth_namespace(self) -> str:
         """Stable, non-reversible identity for cache partitioning.
