@@ -126,21 +126,28 @@ for item in user.collection.releases.get(352665).list():
 
 # ━━ Wantlist ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-# List wantlist (paginated).
+# List wantlist (paginated), noting every release already wanted.
+wanted: set[int] = set()
 for want in user.wantlist.list():
+    wanted.add(want.id)
     if want.basic_information:
         print(f"  {want.basic_information.title} (rating: {want.rating})")
 
-# Add to wantlist. The endpoint takes the release id and nothing else: Discogs
-# discards notes and ratings sent here.
-want = user.wantlist.create(release_id=352665)
-print(f"Added want #{want.id}")
-
-# Notes and rating are set by the update call.
-user.wantlist.update(352665, notes="Looking for original US pressing", rating=4)
-
-# Remove from wantlist.
-user.wantlist.delete(352665)
+# Everything below edits and then removes the want, so it runs only when this
+# example adds it: an existing want keeps its notes and rating.
+if 352665 in wanted:
+    print("The Downward Spiral is already wanted; leaving that want as it is.")
+else:
+    # Add to wantlist. The endpoint takes the release id and nothing else:
+    # Discogs discards notes and ratings sent here.
+    want = user.wantlist.create(release_id=352665)
+    print(f"Added want #{want.id}")
+    try:
+        # Notes and rating are set by the update call.
+        user.wantlist.update(352665, notes="Looking for original US pressing", rating=4)
+    finally:
+        # Remove only the want this example added, even if the update failed.
+        user.wantlist.delete(352665)
 
 # Release the client's connections.
 client.close()
