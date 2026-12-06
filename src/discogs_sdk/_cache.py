@@ -126,6 +126,11 @@ class _ClearFence:
         self.generation = 0
         self.lock = threading.Lock()
 
+    def __reduce__(self) -> tuple[type[_ClearFence], tuple[()]]:
+        # A lock cannot be pickled, and a copy of a cache is a separate cache with
+        # no read in flight, so a pickled or deep-copied fence starts afresh.
+        return (_ClearFence, ())
+
 
 class ResponseCache(ABC):
     """Abstract base for response caches.

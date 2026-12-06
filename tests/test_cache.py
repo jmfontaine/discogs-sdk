@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import copy
 import functools
 import gc
 import logging
 import math
 import os
+import pickle
 import sqlite3
 import stat
 import subprocess
@@ -22,7 +24,14 @@ from unittest.mock import patch
 import pytest
 
 import discogs_sdk
-from discogs_sdk import CacheError, MemoryCache, SQLiteCache, _cache
+from discogs_sdk import (
+    CacheEntry,
+    CacheError,
+    MemoryCache,
+    ResponseCache,
+    SQLiteCache,
+    _cache,
+)
 from tests.conftest import exclusive_lock
 
 
@@ -659,3 +668,86 @@ class TestSQLiteCachePermissions:
         cache = SQLiteCache(ttl=60, cache_dir=tmp_path)
         assert cache.get("GET:http://x/1") == (200, {}, b"a")
         cache.close()
+
+
+class _PlainCache(ResponseCache):
+    """A custom backend whose state is its default ``__dict__``."""
+
+    def __init__(self, ttl: float = 60) -> None:
+        super().__init__(ttl)
+        self.store: dict[str, CacheEntry] = {}
+
+    def get(self, key: str) -> CacheEntry | None:
+        return self.store.get(key)
+
+    def set(
+        self, key: str, status_code: int, headers: dict[str, str], body: bytes
+    ) -> None:
+        self.store[key] = (status_code, headers, body)
+
+    def clear(self) -> None:
+        self.store.clear()
+
+    def close(self) -> None:
+        pass
+
+
+class _OwnLockCache(_PlainCache):
+    """Drops its own lock from its state and makes a new one when restored."""
+
+    def __init__(self, ttl: float = 60) -> None:
+        super().__init__(ttl)
+        self._lock = threading.Lock()
+
+    def __getstate__(self) -> dict[str, object]:
+        state = self.__dict__.copy()
+        del state["_lock"]
+        return state
+
+    def __setstate__(self, state: dict[str, object]) -> None:
+        self.__dict__.update(state)
+        self._lock = threading.Lock()
+
+
+class _ReducingCache(_PlainCache):
+    """Rebuilt by its constructor, then given its whole ``__dict__`` back."""
+
+    def __reduce__(self) -> tuple[object, ...]:
+        return (type(self), (self._ttl,), self.__dict__.copy())
+
+
+def _pickle_round_trip(cache: ResponseCache) -> ResponseCache:
+    return pickle.loads(pickle.dumps(cache))
+
+
+class TestCopiedCustomCache:
+    """A custom cache that pickles or deep-copies keeps doing so, and the copy,
+    a separate cache, gets a clear fence of its own."""
+
+    @pytest.mark.parametrize("cls", [_PlainCache, _OwnLockCache, _ReducingCache])
+    @pytest.mark.parametrize(
+        "duplicate", [_pickle_round_trip, copy.deepcopy], ids=["pickle", "deepcopy"]
+    )
+    def test_copy_has_its_own_unlocked_fence(self, cls, duplicate):
+        cache = cls()
+        cache.set("GET:http://x/1", 200, {}, b"a")
+        fence = cache._clear_fence
+        # Taken during the copy: the copy must not inherit a held lock.
+        with fence.lock:
+            duplicate_cache = duplicate(cache)
+        assert type(duplicate_cache) is cls
+        assert duplicate_cache.get("GET:http://x/1") == (200, {}, b"a")
+        assert duplicate_cache._clear_fence is not fence
+        assert not duplicate_cache._clear_fence.lock.locked()
+        # The copy's fence works: a store goes through, then a clear stops one.
+        generation = _cache.clear_generation(duplicate_cache)
+        assert _cache.store_unless_cleared(
+            duplicate_cache, generation, "GET:http://x/2", 200, {}, b"b"
+        )
+        _cache.clear_fenced(duplicate_cache)
+        assert not _cache.store_unless_cleared(
+            duplicate_cache, generation, "GET:http://x/3", 200, {}, b"c"
+        )
+        assert duplicate_cache.get("GET:http://x/3") is None
+        # The original's fence is untouched by the copy's clear.
+        assert _cache.clear_generation(cache) == 0
