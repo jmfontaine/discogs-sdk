@@ -26,7 +26,7 @@ class PageResult(Generic[T]):
         total_items: Items across all pages, when the response supplies it.
         total_pages: Number of pages, when the response supplies it.
         urls: The response's ``pagination.urls`` (``first``, ``prev``, ``next``,
-            ``last``), holding only the links it supplied.
+            ``last``), holding only the links it supplied; a null link is ``None``.
     """
 
     items: list[T]
@@ -34,7 +34,7 @@ class PageResult(Generic[T]):
     per_page: int | None
     total_items: int | None
     total_pages: int | None
-    urls: dict[str, str]
+    urls: dict[str, str | None]
 
     # Declared so hash() names this class; the generated one fails on items.
     __hash__: ClassVar[None] = None  # type: ignore[assignment]

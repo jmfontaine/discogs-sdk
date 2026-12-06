@@ -773,6 +773,42 @@ class TestMalformedEnvelope:
                 "response body is an array, expected an object",
                 id="array-body",
             ),
+            pytest.param(
+                "releases",
+                {"pagination": {**PAGINATION, "page": True}, "releases": []},
+                '"pagination.page" is a boolean, expected an integer or null',
+                id="boolean-page-number",
+            ),
+            pytest.param(
+                "releases",
+                {"pagination": {**PAGINATION, "per_page": "50"}, "releases": []},
+                '"pagination.per_page" is a string, expected an integer or null',
+                id="string-page-size",
+            ),
+            pytest.param(
+                "releases",
+                {"pagination": {**PAGINATION, "items": 1.5}, "releases": []},
+                '"pagination.items" is a number, expected an integer or null',
+                id="float-item-count",
+            ),
+            pytest.param(
+                "releases",
+                {"pagination": {**PAGINATION, "pages": {}}, "releases": []},
+                '"pagination.pages" is an object, expected an integer or null',
+                id="object-page-count",
+            ),
+            pytest.param(
+                "releases",
+                {"pagination": {**PAGINATION, "urls": {"next": 2}}, "releases": []},
+                '"pagination.urls.next" is a number, expected a string or null',
+                id="number-next-link",
+            ),
+            pytest.param(
+                "releases",
+                {"pagination": {**PAGINATION, "urls": {"last": []}}, "releases": []},
+                '"pagination.urls.last" is an array, expected a string or null',
+                id="array-last-link",
+            ),
         ],
     )
     async def test_raises_discogs_error(
@@ -811,6 +847,64 @@ class TestMalformedEnvelope:
 
         assert [item async for item in page] == []
         assert route.call_count == 1
+
+    async def test_null_counts_and_links_are_none(self, client, respx_mock):
+        links = {"first": None, "prev": None, "next": None, "last": None}
+        pagination = {"page": None, "per_page": None, "items": None, "pages": None}
+        route = _serve(
+            respx_mock,
+            "/artists/3857/releases",
+            [
+                {
+                    "pagination": {**pagination, "urls": links},
+                    "releases": [_artist_release(3719, "Broken")],
+                }
+            ],
+        )
+        page = client.artists.get(3857).releases.list()
+
+        assert [item.title async for item in page] == ["Broken"]
+        metadata = (page.page, page.per_page, page.total_items, page.total_pages)
+        assert metadata == (None,) * 4
+        assert (page.first_url, page.prev_url, page.next_url, page.last_url) == (
+            (None,) * 4
+        )
+        assert route.call_count == 1
+
+    async def test_malformed_later_page_leaves_the_paginator_unchanged(
+        self, client, respx_mock
+    ):
+        next_url = f"{ARTIST_RELEASES}?page=2"
+        first = make_paginated_response(
+            "releases",
+            [_artist_release(3719, "Broken")],
+            pages=2,
+            per_page=1,
+            total_items=2,
+            next_url=next_url,
+        )
+        second = make_paginated_response(
+            "releases",
+            [_artist_release(352665, "The Downward Spiral")],
+            page=2,
+            pages=2,
+            per_page=1,
+            total_items=2,
+        )
+        malformed = {**second, "pagination": {**second["pagination"], "page": False}}
+        route = _serve(respx_mock, "/artists/3857/releases", [first, malformed, second])
+        page = client.artists.get(3857).releases.list()
+
+        assert (await anext(page)).title == "Broken"
+        with pytest.raises(DiscogsError):
+            await anext(page)
+
+        metadata = (page.page, page.per_page, page.total_items, page.total_pages)
+        assert metadata == (1, 1, 2, 2)
+        assert page.next_url == next_url
+        assert [item.title async for item in page] == ["The Downward Spiral"]
+        assert page.page == 2
+        assert route.call_count == 3
 
 
 PROXY = "https://proxy.example"

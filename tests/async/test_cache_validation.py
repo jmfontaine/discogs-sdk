@@ -17,6 +17,7 @@ from discogs_sdk import (
     AsyncDiscogs,
     CacheEntry,
     CacheMissError,
+    DiscogsError,
     MemoryCache,
     ResponseCache,
     SQLiteCache,
@@ -367,3 +368,132 @@ class TestPageStaysPut:
             assert [r.title async for r in page] == ["Pretty Hate Machine"]
             await client.close()
         assert route.call_count == 2
+
+
+async def _fields(client: AsyncDiscogs) -> Any:
+    fields = await client.users.get("trent_reznor").collection.fields.list()
+    return [f.name for f in fields]
+
+
+async def _fetched_page(client: AsyncDiscogs) -> Any:
+    result = await client.artists.get(3857).releases.list().fetch()
+    return [r.title for r in result.items]
+
+
+async def _price_suggestions(client: AsyncDiscogs) -> Any:
+    return (await client.releases.get(352665).price_suggestions.get()).conditions
+
+
+def _page_with(**pagination: Any) -> dict[str, Any]:
+    body = make_paginated_response("releases", [make_artist_release()])
+    body["pagination"].update(pagination)
+    return body
+
+
+FOLDERS = "/users/trent_reznor/collection/folders"
+FIELDS = "/users/trent_reznor/collection/fields"
+RELEASES = "/artists/3857/releases"
+
+
+@dataclass(frozen=True)
+class Malformed:
+    path: str
+    params: dict[str, Any] | None
+    body: Any
+    call: Callable[[AsyncDiscogs], Awaitable[Any]]
+    error: type[Exception]
+    message: str | None
+
+
+MALFORMED = {
+    "folders-object": Malformed(
+        FOLDERS,
+        None,
+        {"folders": {}},
+        _folders,
+        DiscogsError,
+        f'GET {FOLDERS}: "folders" is an object, expected an array',
+    ),
+    "folders-string": Malformed(
+        FOLDERS,
+        None,
+        {"folders": ""},
+        _folders,
+        DiscogsError,
+        f'GET {FOLDERS}: "folders" is a string, expected an array',
+    ),
+    "fields-null": Malformed(
+        FIELDS,
+        None,
+        {"fields": None},
+        _fields,
+        DiscogsError,
+        f'GET {FIELDS}: "fields" is null, expected an array',
+    ),
+    "fields-array-body": Malformed(
+        FIELDS,
+        None,
+        [make_collection_folder()],
+        _fields,
+        DiscogsError,
+        f"GET {FIELDS}: response body is an array, expected an object",
+    ),
+    "page-boolean-page-number": Malformed(
+        RELEASES,
+        {"page": 1},
+        _page_with(page=True),
+        _page,
+        DiscogsError,
+        f'GET {RELEASES}: "pagination.page" is a boolean, expected an integer or null',
+    ),
+    "page-number-next-link": Malformed(
+        RELEASES,
+        {"page": 1},
+        _page_with(urls={"next": 2}),
+        _page,
+        DiscogsError,
+        f'GET {RELEASES}: "pagination.urls.next" is a number, '
+        "expected a string or null",
+    ),
+    "fetch-string-page-count": Malformed(
+        RELEASES,
+        {"page": 1},
+        _page_with(pages="2"),
+        _fetched_page,
+        DiscogsError,
+        f'GET {RELEASES}: "pagination.pages" is a string, expected an integer or null',
+    ),
+    "price-suggestions-bad-price": Malformed(
+        "/marketplace/price_suggestions/352665",
+        None,
+        {
+            "Mint (M)": {"currency": "USD", "value": 25.0},
+            "Very Good Plus (VG+)": {"currency": "USD", "value": "a lot"},
+        },
+        _price_suggestions,
+        pydantic.ValidationError,
+        None,
+    ),
+}
+
+
+class TestMalformedShapes:
+    """A body of the wrong shape raises on every call and is never stored (#308)."""
+
+    @pytest.mark.parametrize("name", list(MALFORMED))
+    async def test_raises_and_is_not_stored(self, name, backend):
+        shape = MALFORMED[name]
+        events = []
+        with mock_router() as router:
+            route = router.get(shape.path).respond(200, json=shape.body)
+            client = AsyncDiscogs(token="t", cache=backend, on_request=events.append)
+            for _ in range(2):
+                with pytest.raises(shape.error) as exc_info:
+                    await shape.call(client)
+                if shape.message is not None:
+                    assert str(exc_info.value) == shape.message
+            key = cache_key(client, shape.path, params=shape.params)
+            await client.close()
+        assert backend.get(key) is None
+        assert route.call_count == 2
+        assert [(e.source, e.stored) for e in events] == [("network", False)] * 2

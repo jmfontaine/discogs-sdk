@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Any, Literal, NoReturn
+from typing import Any, Literal, NoReturn, TypeVar
 
 import httpx2
 
@@ -105,6 +105,38 @@ def path_segment(value: str | float) -> str:
     if segment in {".", ".."}:
         raise ValueError(f"{value!r} is not a valid URL path segment")
     return segment
+
+
+_Shape = TypeVar("_Shape")
+
+# How a decoded JSON value is named in a malformed-body message.
+_JSON_TYPES: dict[type, str] = {
+    dict: "an object",
+    list: "an array",
+    str: "a string",
+    int: "a number",
+    float: "a number",
+    bool: "a boolean",
+    type(None): "null",
+}
+
+
+def malformed_body(path: str, name: str, value: object, expected: str) -> DiscogsError:
+    """The ``DiscogsError`` for a ``GET`` body whose *name* is not *expected*.
+
+    The message names the endpoint, *name* and the JSON type received, never
+    the value itself.
+    """
+    return DiscogsError(
+        f"GET {path}: {name} is {_JSON_TYPES[type(value)]}, expected {expected}"
+    )
+
+
+def expect_json(path: str, name: str, value: object, expected: type[_Shape]) -> _Shape:
+    """Return *value* when it is an *expected*, else raise ``malformed_body``."""
+    if isinstance(value, expected):
+        return value
+    raise malformed_body(path, name, value, _JSON_TYPES[expected])
 
 
 _DEFAULT_ORIGIN = _url_origin(urllib.parse.urlsplit(DEFAULT_BASE_URL))

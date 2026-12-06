@@ -8,23 +8,14 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from pydantic import BaseModel
 
-from discogs_sdk._exceptions import DiscogsError
+from discogs_sdk._base_client import expect_json, malformed_body
 from discogs_sdk._page_result import PageResult
 
 if TYPE_CHECKING:
     from discogs_sdk._sync._client import Discogs
 T = TypeVar("T", bound=BaseModel)
-_Shape = TypeVar("_Shape")
-# How a decoded JSON value is named in a malformed-envelope message.
-_JSON_TYPES: dict[type, str] = {
-    dict: "an object",
-    list: "an array",
-    str: "a string",
-    int: "a number",
-    float: "a number",
-    bool: "a boolean",
-    type(None): "null",
-}
+# The documented pagination counts: page number, page size, items, pages.
+_COUNTS = ("page", "per_page", "items", "pages")
 
 
 class SyncPage(Generic[T]):
@@ -48,8 +39,11 @@ class SyncPage(Generic[T]):
     Passing both, neither, or an empty ``items_path`` raises ``ValueError``.
 
     A body of any other shape raises ``DiscogsError`` and leaves the iterator
-    where it was. An absent ``pagination`` means no next page, and an absent
-    items key, at any depth, is an empty page.
+    where it was, and so does a count in ``pagination`` (``page``, ``per_page``,
+    ``items``, ``pages``) that is neither an integer nor null, or a link in
+    ``pagination.urls`` that is neither a string nor null. An absent
+    ``pagination`` means no next page, an absent or null count or link means
+    none, and an absent items key, at any depth, is an empty page.
 
     A page is a single-pass iterator for one consumer. Several tasks or threads
     iterating it race on its position and can fetch and yield a page twice, and
@@ -82,7 +76,7 @@ class SyncPage(Generic[T]):
         self._model_cls = model_cls
         self._items: list[T] = []
         self._index = 0
-        self._urls: dict[str, str] = {}
+        self._urls: dict[str, str | None] = {}
         self._next_url: str | None = None
         self._exhausted = False
         self._first_page_fetched = False
@@ -117,14 +111,32 @@ class SyncPage(Generic[T]):
         self._index = 0
         self._first_page_fetched = True
 
-    def _parse_page(self, data: Any) -> tuple[dict[str, Any], dict[str, str], list[T]]:
+    def _parse_page(
+        self, data: Any
+    ) -> tuple[dict[str, Any], dict[str, str | None], list[T]]:
         """Return a page body's ``pagination``, its ``urls`` and its items."""
-        body = self._expect("response body", data, dict)
+        path = self._path
+        body = expect_json(path, "response body", data, dict)
         # An absent "pagination" means no metadata and no next page.
-        pagination = self._expect('"pagination"', body.get("pagination", {}), dict)
+        pagination = expect_json(path, '"pagination"', body.get("pagination", {}), dict)
+        for key in _COUNTS:
+            count = pagination.get(key)
+            # A JSON boolean decodes to bool, which is an int to isinstance.
+            if count is not None and type(count) is not int:
+                raise malformed_body(
+                    path, f'"pagination.{key}"', count, "an integer or null"
+                )
         # The reference documents first/prev/next/last; only "next" drives the
         # iterator, but all four are worth surfacing. Null or empty means none.
-        urls = self._expect('"pagination.urls"', pagination.get("urls") or {}, dict)
+        urls = expect_json(
+            path, '"pagination.urls"', pagination.get("urls") or {}, dict
+        )
+        for key, link in urls.items():
+            # A null link is kept as None: that page does not exist.
+            if link is not None and (not isinstance(link, str)):
+                raise malformed_body(
+                    path, f'"pagination.urls.{key}"', link, "a string or null"
+                )
         # An absent key at any depth is an empty page: a page of
         # /users/{username}/submissions can carry only some categories.
         keys = self._items_path
@@ -138,9 +150,9 @@ class SyncPage(Generic[T]):
             step = ".".join(keys[:depth])
             name = f'"{step}"'
             if depth < len(keys):
-                container = self._expect(name, container[key], dict)
+                container = expect_json(path, name, container[key], dict)
             else:
-                raw_items = self._expect(name, container[key], list)
+                raw_items = expect_json(path, name, container[key], list)
         items = [self._model_cls.model_validate(item) for item in raw_items]
         return (pagination, urls, items)
 
@@ -172,18 +184,6 @@ class SyncPage(Generic[T]):
             total_items=pagination.get("items"),
             total_pages=pagination.get("pages"),
             urls=dict(urls),
-        )
-
-    def _expect(self, name: str, value: object, expected: type[_Shape]) -> _Shape:
-        """Return *value* when it is an *expected*, else raise ``DiscogsError``.
-
-        The message names the endpoint, *name* and the JSON type received, never
-        the value itself.
-        """
-        if isinstance(value, expected):
-            return value
-        raise DiscogsError(
-            f"GET {self._path}: {name} is {_JSON_TYPES[type(value)]}, expected {_JSON_TYPES[expected]}"
         )
 
     @property

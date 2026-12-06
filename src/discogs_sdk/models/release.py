@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from pydantic import Field
+from typing import Self
+
+from pydantic import Field, TypeAdapter, model_validator
 
 from discogs_sdk.models._common import (
     ArtistCredit,
@@ -83,9 +85,20 @@ class ReleaseStats(SDKModel):
     num_want: int | None = None
 
 
+# Validates every condition of a price-suggestions body as a Price.
+_PRICES: TypeAdapter[dict[str, Price]] = TypeAdapter(dict[str, Price])
+
+
 class PriceSuggestions(SDKModel):
     # Discogs uses dynamic condition-name keys (e.g. "Mint (M)", "Very Good Plus (VG+)").
-    # extra="allow" captures them; the properties below provide typed access.
+    # extra="allow" captures them, as sent; the properties below provide typed access.
+
+    @model_validator(mode="after")
+    def _check_conditions(self) -> Self:
+        # Check every condition up front, so a body with one that is not a price
+        # fails validation, and is never cached, instead of failing on access.
+        _PRICES.validate_python(self.model_extra or {})
+        return self
 
     @property
     def conditions(self) -> dict[str, Price]:
