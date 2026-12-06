@@ -778,23 +778,30 @@ def _import_insertion_point(body: list[ast.stmt]) -> int:
     """First index that may hold a regular import.
 
     ``from __future__`` statements must stay ahead of every other statement, and
-    a module docstring ahead of those, so skip past both.
+    a module docstring ahead of those, so return the index right after the last
+    of them. ``ast_comments`` puts comments in the body as statements, so look
+    past those: a string that follows only comments is still the module
+    docstring. An inline comment stays on the line it ends; any other comment
+    after the last of them stays with what follows it.
     """
-    index = 0
-    if (
-        body
-        and isinstance(body[0], ast.Expr)
-        and isinstance(body[0].value, ast.Constant)
-    ):
-        index = 1
-    while index < len(body):
-        statement = body[index]
-        if not (
+    end = 0
+    for index, statement in enumerate(body):
+        if isinstance(statement, ast_comments.Comment):
+            if statement.inline and index == end and end > 0:
+                end = index + 1
+            continue
+        is_docstring = (
+            end == 0
+            and isinstance(statement, ast.Expr)
+            and isinstance(statement.value, ast.Constant)
+        )
+        is_future = (
             isinstance(statement, ast.ImportFrom) and statement.module == "__future__"
-        ):
+        )
+        if not (is_docstring or is_future):
             break
-        index += 1
-    return index
+        end = index + 1
+    return end
 
 
 def transform(source: str, path: str = "<string>") -> str:
