@@ -294,9 +294,11 @@ regenerate the skill references, commit, push and open the pull request.
    version, `X.(Y+1).0.dev0` (`just release-next patch` or `major` for the others), and the references' links name
    `main` again. Squash-merge the pull request
 
-The workflow's first job, the tag guard, fails the run before anything is built unless the tag minus its `v` equals
-`project.version` in `pyproject.toml` and the tagged commit is an ancestor of `origin/main`, so a tag pushed by hand
-from anywhere else publishes nothing.
+The workflow's first job, the tag guard, fails the run before anything is built unless `project.version` in
+`pyproject.toml` is a plain `X.Y.Z` (the pattern `just release` enforces), the tag minus its `v` equals that version,
+and the tagged commit is an ancestor of `origin/main`. A tag pushed by hand for a development or pre-release version,
+or from anywhere else, publishes nothing. GitHub runs the workflow file of the tagged commit, so a tag on a commit
+older than one of these checks runs the guard as it was then, without that check.
 
 The push is the point of no return: once the tag exists, the recipe refuses to run again. If it fails after pushing,
 do not rerun it; it says how to find the publish run (the justfile recipe describes its polling).

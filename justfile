@@ -81,8 +81,8 @@ release: _require-synced-main
     # bump may be tagged, since a squash merge creates a new commit and a tag on the
     # release branch would name a commit that never reaches main.
     version=$(uv version --short)
-    # publish.yml uploads whatever version the tag names, so a development or
-    # pre-release version must never be tagged.
+    # A development or pre-release version must never be tagged. publish.yml's tag
+    # guard refuses one with the same pattern, but only after the tag is pushed.
     if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         echo "Error: version $version is not a release version (X.Y.Z). Run 'just release-prepare' first." >&2
         exit 1
