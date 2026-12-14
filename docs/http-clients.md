@@ -10,9 +10,12 @@ the SDK creates, so `Discogs(http_client=httpx2.Client(timeout=99.0), timeout=1.
 injected client's 99-second timeout, even though `client.timeout` reports `1.0`. To control the timeout of an injected
 client, set it on that client.
 
-A write (`POST`, `PUT` or `DELETE`) never follows a redirect, even when your client sets `follow_redirects=True`: the
-next hop would be sent after the first may already have made the change. Any final response outside 2xx, a redirect or
-`304 Not Modified` included, raises `DiscogsAPIError` with that status.
+The SDK disables automatic redirects for every request it sends, reads and writes alike, overriding your client's
+`follow_redirects` for those requests. A write's next hop would be sent after the first may already have made the
+change, and a read's next hop would be an extra request that neither the request event nor a request budget, such as
+the `max_requests` of `releases_added_since()`, counts. Any final response outside 2xx, a redirect or
+`304 Not Modified` included, raises `DiscogsAPIError` with that status, so a redirected request raises with the
+redirect status instead of requesting its target.
 
 When the SDK has no credentials of its own, your client's authentication is preserved and its responses are never
 cached, even with `cache=True`, because the SDK cannot tell whose account they belong to. Inside `cache_only()` every
