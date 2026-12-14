@@ -220,6 +220,10 @@ The [`examples/`](https://github.com/jmfontaine/discogs-sdk/tree/main/examples) 
 - [`async_usage.py`](https://github.com/jmfontaine/discogs-sdk/blob/main/examples/async_usage.py) — async client with await and async for
 - [`advanced.py`](https://github.com/jmfontaine/discogs-sdk/blob/main/examples/advanced.py) — error handling, caching, custom HTTP clients, exports
 
+`collection.py`, `marketplace.py`, `database.py` and `advanced.py` only read unless `DISCOGS_EXAMPLE_WRITES=1` is set.
+With it, they also run their writes, which change the account the token belongs to; each says what it changes before
+it runs.
+
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](https://github.com/jmfontaine/discogs-sdk/blob/main/CONTRIBUTING.md) for guidelines.

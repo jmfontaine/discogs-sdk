@@ -266,18 +266,21 @@ def _collection(router: MockRouter) -> None:
     _wants(router)
 
 
-def _listing_create(router: MockRouter) -> None:
-    router.post("/marketplace/listings").respond(
+def _draft_listing(router: MockRouter) -> None:
+    # Only a draft matches: a listing created without status "Draft" goes
+    # unrouted, which fails the run.
+    router.post("/marketplace/listings", json__status="Draft").respond(
         201, json=make_listing_created(listing_id=41578241)
     )
+    router.delete("/marketplace/listings/41578241").respond(204)
 
 
 def _marketplace(router: MockRouter) -> None:
     # The listing proxy for 123456789 and the fee proxy are never read, so
     # neither sends a request.
-    _listing_create(router)
-    router.post("/marketplace/listings/41578241").respond(204)
-    router.delete("/marketplace/listings/41578241").respond(204)
+    _draft_listing(router)
+    # Likewise, an edit must keep the draft.
+    router.post("/marketplace/listings/41578241", json__status="Draft").respond(204)
     router.get("/marketplace/orders").respond(
         200,
         json=make_paginated_response(
@@ -459,7 +462,7 @@ DOC_ROUTES: dict[str, DocRoutes] = {
             _identity,
             _folder_zero_releases,
             _want_writes,
-            _listing_create,
+            _draft_listing,
             _collection_value,
         ),
         requests=(
@@ -472,6 +475,7 @@ DOC_ROUTES: dict[str, DocRoutes] = {
             f"PUT {WANT}",
             f"POST {WANT}",
             "POST /marketplace/listings",
+            "DELETE /marketplace/listings/41578241",
             # Default timeout: an injected httpx2 client
             RELEASE_GET,
             # User objects; the rate-limit guard sends nothing

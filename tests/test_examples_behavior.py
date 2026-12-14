@@ -1,11 +1,13 @@
 """Behavioural regressions for the examples.
 
-The four examples that write to the API run here end to end under a strict respx
-router: every request they make must be routed, every route must be used, and
-the test pins the exact sequence of method, path and body. Editing a write in
-an example (its arguments, its order, its cleanup) therefore fails a test here
+The four examples that can write to the API run here end to end under a strict
+respx router: every request they make must be routed, every route must be used,
+and the test pins the exact sequence of method, path and body. Each runs once
+as a user who sets only a token, where it must send nothing but reads, and once
+with ``DISCOGS_EXAMPLE_WRITES=1``. Editing a write in an example (its
+arguments, its order, its cleanup, its opt-in) therefore fails a test here
 instead of in a user's terminal. The other classes cover SDK behaviour an
-example relies on, and the listing lifecycle of marketplace.py on its own.
+example relies on.
 """
 
 from __future__ import annotations
@@ -109,44 +111,6 @@ class TestCustomTransportLifecycle:
         assert custom_http.is_closed is True
 
 
-class TestListingLifecycle:
-    """examples/marketplace.py: update and delete the listing the create acknowledged."""
-
-    def test_update_and_delete_use_the_acknowledged_listing_id(self, respx_mock):
-        # Run the example's own Listings section, so a stale attribute in it fails.
-        example = EXAMPLES_DIR / "marketplace.py"
-        source = example.read_text()
-        start = source.index("# ━━ Listings")
-        # Blank lines in front keep tracebacks on the example's real line numbers.
-        listings_section = (
-            "\n" * source.count("\n", 0, start)
-            + source[start : source.index("# ━━ Orders")]
-        )
-        respx_mock.get("/marketplace/listings/123456789").respond(
-            200, json=make_listing(id=123456789)
-        )
-        respx_mock.post("/marketplace/listings").respond(
-            201, json=make_listing_created(listing_id=41578241)
-        )
-        respx_mock.post("/marketplace/listings/41578241").respond(204)
-        respx_mock.delete("/marketplace/listings/41578241").respond(204)
-
-        with Discogs(token="t") as client:
-            exec(  # noqa: S102
-                compile(listings_section, str(example), "exec"), {"client": client}
-            )
-
-        methods_and_paths = [
-            (call.request.method, call.request.url.path) for call in respx_mock.calls
-        ]
-        assert methods_and_paths == [
-            ("GET", "/marketplace/listings/123456789"),
-            ("POST", "/marketplace/listings"),
-            ("POST", "/marketplace/listings/41578241"),
-            ("DELETE", "/marketplace/listings/41578241"),
-        ]
-
-
 Sent = tuple[str, str, Any]
 
 
@@ -183,16 +147,21 @@ def _sent(router: MockRouter) -> list[Sent]:
 
 
 @pytest.fixture
-def run_example(monkeypatch) -> Callable[[str], None]:
+def run_example(monkeypatch) -> Callable[..., None]:
     """Run ``examples/<name>`` as a script with a fake token and silenced stdout.
 
+    The writes stay off unless ``writes=True`` sets ``DISCOGS_EXAMPLE_WRITES=1``.
     Every ``Discogs`` the script builds must be closed by the time it returns.
     """
     monkeypatch.setenv("DISCOGS_TOKEN", "example-token")
     built: list[Discogs] = []
     monkeypatch.setattr(Discogs, "__init__", recording_init(Discogs.__init__, built))
 
-    def run(name: str) -> None:
+    def run(name: str, *, writes: bool = False) -> None:
+        if writes:
+            monkeypatch.setenv(WRITES_ENV, "1")
+        else:
+            monkeypatch.delenv(WRITES_ENV, raising=False)
         with contextlib.redirect_stdout(io.StringIO()):
             runpy.run_path(str(EXAMPLES_DIR / name))
         assert built, f"{name} built no Discogs client"
@@ -206,9 +175,12 @@ def run_example(monkeypatch) -> Callable[[str], None]:
     return run
 
 
+WRITES_ENV = "DISCOGS_EXAMPLE_WRITES"
+
 COLLECTION_USER = "/users/your_username"
 FOLDERS = f"{COLLECTION_USER}/collection/folders"
 NEW_FOLDER = f"{FOLDERS}/2"
+FIELDS = f"{COLLECTION_USER}/collection/fields"
 FOLDER_RELEASE = f"{FOLDERS}/1/releases/352665"
 INSTANCE = f"{FOLDER_RELEASE}/instances/20"
 WANT = f"{COLLECTION_USER}/wants/352665"
@@ -228,8 +200,8 @@ def _collection_item() -> dict[str, Any]:
     }
 
 
-def _route_collection_until_instance_edit(router: MockRouter) -> None:
-    """Route examples/collection.py up to the release it adds to folder 1."""
+def _route_collection_folders(router: MockRouter) -> None:
+    """Route the folder reads examples/collection.py starts with."""
     router.get(FOLDERS).respond(
         200,
         json={
@@ -242,44 +214,20 @@ def _route_collection_until_instance_edit(router: MockRouter) -> None:
     router.get(f"{FOLDERS}/1").respond(
         200, json=make_collection_folder(id=1, name="Uncategorized")
     )
-    router.post(FOLDERS).respond(
-        201, json=make_collection_folder(id=2, name="Industrial", count=0)
-    )
-    router.post(NEW_FOLDER).respond(
-        200, json=make_collection_folder(id=2, name="Industrial / EBM", count=0)
-    )
-    router.delete(NEW_FOLDER).respond(204)
+
+
+def _route_collection_folder_contents(router: MockRouter) -> None:
+    """Route the folder 0 listing and the custom fields read."""
     router.get(f"{FOLDERS}/0/releases").respond(
         200, json=make_paginated_response("releases", [_collection_item()])
     )
-    router.post(FOLDER_RELEASE).respond(
-        201,
-        json=make_collection_instance_created(instance_id=20, username="your_username"),
-    )
-
-
-COLLECTION_UNTIL_INSTANCE_EDIT: list[Sent] = [
-    ("GET", FOLDERS, None),
-    ("GET", f"{FOLDERS}/1", None),
-    ("POST", FOLDERS, {"name": "Industrial"}),
-    ("POST", NEW_FOLDER, {"name": "Industrial / EBM"}),
-    ("DELETE", NEW_FOLDER, None),
-    ("GET", f"{FOLDERS}/0/releases", None),
-    ("POST", FOLDER_RELEASE, None),
-]
-
-
-def _route_collection_until_wantlist(
-    router: MockRouter, wants: list[dict[str, Any]]
-) -> None:
-    """Route examples/collection.py up to its wantlist listing, which yields *wants*."""
-    _route_collection_until_instance_edit(router)
-    router.post(INSTANCE).respond(204)
-    router.get(f"{COLLECTION_USER}/collection/fields").respond(
+    router.get(FIELDS).respond(
         200, json={"fields": [make_collection_field(id=1, name="Notes")]}
     )
-    router.post(f"{INSTANCE}/fields/1").respond(204)
-    router.delete(INSTANCE).respond(204)
+
+
+def _route_collection_tail(router: MockRouter, wants: list[dict[str, Any]]) -> None:
+    """Route the reads after the instance section; the wantlist yields *wants*."""
     router.get(f"{COLLECTION_USER}/collection/value").respond(
         200, json=make_collection_value()
     )
@@ -291,22 +239,90 @@ def _route_collection_until_wantlist(
     )
 
 
-COLLECTION_UNTIL_WANTLIST: list[Sent] = [
-    *COLLECTION_UNTIL_INSTANCE_EDIT,
-    ("POST", INSTANCE, {"rating": 5}),
-    ("GET", f"{COLLECTION_USER}/collection/fields", None),
-    ("POST", f"{INSTANCE}/fields/1", {"value": "Signed copy"}),
-    ("DELETE", INSTANCE, None),
+def _route_collection_until_instance_edit(router: MockRouter) -> None:
+    """Route examples/collection.py, writes on, up to the release it adds."""
+    _route_collection_folders(router)
+    router.post(FOLDERS).respond(
+        201, json=make_collection_folder(id=2, name="Industrial", count=0)
+    )
+    router.post(NEW_FOLDER).respond(
+        200, json=make_collection_folder(id=2, name="Industrial / EBM", count=0)
+    )
+    router.delete(NEW_FOLDER).respond(204)
+    _route_collection_folder_contents(router)
+    router.post(FOLDER_RELEASE).respond(
+        201,
+        json=make_collection_instance_created(instance_id=20, username="your_username"),
+    )
+
+
+COLLECTION_FOLDER_READS: list[Sent] = [
+    ("GET", FOLDERS, None),
+    ("GET", f"{FOLDERS}/1", None),
+]
+
+COLLECTION_FOLDER_WRITES: list[Sent] = [
+    ("POST", FOLDERS, {"name": "Industrial"}),
+    ("POST", NEW_FOLDER, {"name": "Industrial / EBM"}),
+    ("DELETE", NEW_FOLDER, None),
+]
+
+COLLECTION_CONTENT_READS: list[Sent] = [
+    ("GET", f"{FOLDERS}/0/releases", None),
+    ("GET", FIELDS, None),
+]
+
+COLLECTION_TAIL_READS: list[Sent] = [
     ("GET", f"{COLLECTION_USER}/collection/value", None),
     ("GET", f"{COLLECTION_USER}/collection/releases/352665", None),
     ("GET", f"{COLLECTION_USER}/wants", None),
+]
+
+COLLECTION_UNTIL_INSTANCE_EDIT: list[Sent] = [
+    *COLLECTION_FOLDER_READS,
+    *COLLECTION_FOLDER_WRITES,
+    *COLLECTION_CONTENT_READS,
+    ("POST", FOLDER_RELEASE, None),
+]
+
+
+def _route_collection_until_wantlist(
+    router: MockRouter, wants: list[dict[str, Any]]
+) -> None:
+    """Route examples/collection.py, writes on, up to its wantlist listing."""
+    _route_collection_until_instance_edit(router)
+    router.post(INSTANCE).respond(204)
+    router.post(f"{INSTANCE}/fields/1").respond(204)
+    router.delete(INSTANCE).respond(204)
+    _route_collection_tail(router, wants)
+
+
+COLLECTION_UNTIL_WANTLIST: list[Sent] = [
+    *COLLECTION_UNTIL_INSTANCE_EDIT,
+    ("POST", INSTANCE, {"rating": 5}),
+    ("POST", f"{INSTANCE}/fields/1", {"value": "Signed copy"}),
+    ("DELETE", INSTANCE, None),
+    *COLLECTION_TAIL_READS,
 ]
 
 WANT_NOTES = {"notes": "Looking for original US pressing", "rating": 4}
 
 
 class TestCollectionExample:
-    """examples/collection.py: edit the created instance and want, then delete them."""
+    """examples/collection.py: reads only by default; opted in, it removes what it adds."""
+
+    def test_default_run_only_reads(self, respx_mock, run_example):
+        _route_collection_folders(respx_mock)
+        _route_collection_folder_contents(respx_mock)
+        _route_collection_tail(respx_mock, [])
+
+        run_example("collection.py")
+
+        assert _sent(respx_mock) == [
+            *COLLECTION_FOLDER_READS,
+            *COLLECTION_CONTENT_READS,
+            *COLLECTION_TAIL_READS,
+        ]
 
     def test_requests(self, respx_mock, run_example):
         # The account wants another release, so the example adds its own want.
@@ -320,7 +336,7 @@ class TestCollectionExample:
         )
         respx_mock.delete(WANT).respond(204)
 
-        run_example("collection.py")
+        run_example("collection.py", writes=True)
 
         assert _sent(respx_mock) == [
             *COLLECTION_UNTIL_WANTLIST,
@@ -343,7 +359,7 @@ class TestCollectionExample:
     ):
         _route_collection_until_wantlist(respx_mock, [make_want(id=400027), existing])
 
-        run_example("collection.py")
+        run_example("collection.py", writes=True)
 
         # No PUT, POST or DELETE reaches the want the account already had.
         assert _sent(respx_mock) == COLLECTION_UNTIL_WANTLIST
@@ -357,7 +373,7 @@ class TestCollectionExample:
         respx_mock.delete(WANT).respond(204)
 
         with pytest.raises(DiscogsAPIError):
-            run_example("collection.py")
+            run_example("collection.py", writes=True)
 
         assert _sent(respx_mock) == [
             *COLLECTION_UNTIL_WANTLIST,
@@ -374,7 +390,7 @@ class TestCollectionExample:
         respx_mock.delete(INSTANCE).respond(204)
 
         with pytest.raises(DiscogsAPIError):
-            run_example("collection.py")
+            run_example("collection.py", writes=True)
 
         assert _sent(respx_mock) == [
             *COLLECTION_UNTIL_INSTANCE_EDIT,
@@ -382,68 +398,128 @@ class TestCollectionExample:
             ("DELETE", INSTANCE, None),
         ]
 
+    def test_a_failed_rename_still_removes_the_created_folder(
+        self, respx_mock, run_example
+    ):
+        _route_collection_folders(respx_mock)
+        respx_mock.post(FOLDERS).respond(
+            201, json=make_collection_folder(id=2, name="Industrial", count=0)
+        )
+        respx_mock.post(NEW_FOLDER).respond(422, json={"message": "Invalid name"})
+        respx_mock.delete(NEW_FOLDER).respond(204)
+
+        with pytest.raises(DiscogsAPIError):
+            run_example("collection.py", writes=True)
+
+        assert _sent(respx_mock) == [
+            *COLLECTION_FOLDER_READS,
+            *COLLECTION_FOLDER_WRITES,
+        ]
+
+
+LISTING = "/marketplace/listings/41578241"
+DRAFT_CREATE: Sent = (
+    "POST",
+    "/marketplace/listings",
+    {
+        "release_id": 352665,
+        "condition": "Very Good Plus (VG+)",
+        "price": 25.0,
+        "status": "Draft",
+    },
+)
+DRAFT_EDIT: Sent = (
+    "POST",
+    LISTING,
+    {
+        "release_id": 352665,
+        "condition": "Near Mint (NM or M-)",
+        "price": 22.5,
+        "status": "Draft",
+    },
+)
+
+
+def _route_listing_until_edit(router: MockRouter) -> None:
+    """Route examples/marketplace.py's listing read and its draft's creation."""
+    router.get("/marketplace/listings/123456789").respond(
+        200, json=make_listing(id=123456789)
+    )
+    router.post("/marketplace/listings").respond(
+        201, json=make_listing_created(listing_id=41578241)
+    )
+
+
+def _route_marketplace_reads(router: MockRouter) -> None:
+    """Route the reads of examples/marketplace.py after the listing section."""
+    router.get("/marketplace/orders/12345-1").respond(
+        200, json=make_order(id="12345-1", status="Payment Received")
+    )
+    router.get("/marketplace/orders").respond(
+        200,
+        json=make_paginated_response(
+            "orders", [make_order(id="12345-1", status="Payment Received")]
+        ),
+    )
+    router.get("/marketplace/orders/12345-1/messages").respond(
+        200, json=make_paginated_response("messages", [make_order_message()])
+    )
+    router.get("/marketplace/fee/25.0").respond(200, json=make_fee())
+    router.get("/marketplace/fee/25.0/EUR").respond(200, json=make_fee(currency="EUR"))
+    router.get("/users/seller_username/inventory").respond(
+        200, json=make_paginated_response("listings", [make_listing()])
+    )
+
+
+FEE_AND_INVENTORY_READS: list[Sent] = [
+    ("GET", "/marketplace/fee/25.0", None),
+    ("GET", "/marketplace/fee/25.0/EUR", None),
+    ("GET", "/users/seller_username/inventory", None),
+    ("GET", "/users/seller_username/inventory", None),
+]
+
 
 class TestMarketplaceExample:
-    """examples/marketplace.py: listing lifecycle, order updates, a message."""
+    """examples/marketplace.py: reads only by default; opted in, a draft and orders."""
 
-    def test_requests(self, respx_mock, run_example):
+    def test_default_run_only_reads(self, respx_mock, run_example):
         respx_mock.get("/marketplace/listings/123456789").respond(
             200, json=make_listing(id=123456789)
         )
-        respx_mock.post("/marketplace/listings").respond(
-            201, json=make_listing_created(listing_id=41578241)
-        )
-        respx_mock.post("/marketplace/listings/41578241").respond(204)
-        respx_mock.delete("/marketplace/listings/41578241").respond(204)
-        respx_mock.get("/marketplace/orders/12345-1").respond(
-            200, json=make_order(id="12345-1", status="Payment Received")
-        )
-        respx_mock.get("/marketplace/orders").respond(
-            200,
-            json=make_paginated_response(
-                "orders", [make_order(id="12345-1", status="Payment Received")]
-            ),
-        )
+        _route_marketplace_reads(respx_mock)
+
+        run_example("marketplace.py")
+
+        assert _sent(respx_mock) == [
+            ("GET", "/marketplace/listings/123456789", None),
+            ("GET", "/marketplace/orders/12345-1", None),
+            ("GET", "/marketplace/orders", None),
+            ("GET", "/marketplace/orders/12345-1/messages", None),
+            *FEE_AND_INVENTORY_READS,
+        ]
+
+    def test_requests(self, respx_mock, run_example):
+        _route_listing_until_edit(respx_mock)
+        respx_mock.post(LISTING).respond(204)
+        respx_mock.delete(LISTING).respond(204)
+        _route_marketplace_reads(respx_mock)
         respx_mock.post("/marketplace/orders/12345-1").respond(
             200, json=make_order(id="12345-1", status="Shipped")
         )
         respx_mock.post("/marketplace/orders/12345-2").respond(
             200, json=make_order(id="12345-2", status="Invoice Sent")
         )
-        respx_mock.get("/marketplace/orders/12345-1/messages").respond(
-            200, json=make_paginated_response("messages", [make_order_message()])
-        )
         respx_mock.post("/marketplace/orders/12345-1/messages").respond(
             201, json=make_order_message(message="Your order has shipped!")
         )
-        respx_mock.get("/marketplace/fee/25.0").respond(200, json=make_fee())
-        respx_mock.get("/marketplace/fee/25.0/EUR").respond(
-            200, json=make_fee(currency="EUR")
-        )
-        respx_mock.get("/users/seller_username/inventory").respond(
-            200, json=make_paginated_response("listings", [make_listing()])
-        )
 
-        run_example("marketplace.py")
+        run_example("marketplace.py", writes=True)
 
         assert _sent(respx_mock) == [
             ("GET", "/marketplace/listings/123456789", None),
-            (
-                "POST",
-                "/marketplace/listings",
-                {
-                    "release_id": 352665,
-                    "condition": "Very Good Plus (VG+)",
-                    "price": 25.0,
-                    "status": "For Sale",
-                },
-            ),
-            (
-                "POST",
-                "/marketplace/listings/41578241",
-                {"condition": "Near Mint (NM or M-)", "price": 22.5},
-            ),
-            ("DELETE", "/marketplace/listings/41578241", None),
+            DRAFT_CREATE,
+            DRAFT_EDIT,
+            ("DELETE", LISTING, None),
             ("GET", "/marketplace/orders/12345-1", None),
             ("GET", "/marketplace/orders", None),
             ("POST", "/marketplace/orders/12345-1", {"status": "Shipped"}),
@@ -457,109 +533,236 @@ class TestMarketplaceExample:
                     "status": "Shipped",
                 },
             ),
-            ("GET", "/marketplace/fee/25.0", None),
-            ("GET", "/marketplace/fee/25.0/EUR", None),
-            ("GET", "/users/seller_username/inventory", None),
-            ("GET", "/users/seller_username/inventory", None),
+            *FEE_AND_INVENTORY_READS,
         ]
+
+    def test_a_failed_edit_still_deletes_the_draft(self, respx_mock, run_example):
+        _route_listing_until_edit(respx_mock)
+        respx_mock.post(LISTING).respond(422, json={"message": "Invalid price"})
+        respx_mock.delete(LISTING).respond(204)
+
+        with pytest.raises(DiscogsAPIError):
+            run_example("marketplace.py", writes=True)
+
+        assert _sent(respx_mock) == [
+            ("GET", "/marketplace/listings/123456789", None),
+            DRAFT_CREATE,
+            DRAFT_EDIT,
+            ("DELETE", LISTING, None),
+        ]
+
+
+USER_RATING = "/releases/352665/rating/your_username"
+
+
+def _route_database(router: MockRouter, *, my_rating: int) -> None:
+    """Route every read of examples/database.py; the user's rating is *my_rating*."""
+    router.get("/releases/352665").respond(
+        200,
+        json={
+            **make_release(id=352665),
+            "artists": [make_artist(id=3857)],
+        },
+    )
+    router.get("/releases/352665/rating").respond(
+        200, json=make_community_rating(release_id=352665)
+    )
+    router.get(USER_RATING).respond(
+        200,
+        json=make_user_release_rating(
+            release_id=352665, username="your_username", rating=my_rating
+        ),
+    )
+    router.get("/releases/352665/stats").respond(200, json=make_release_stats())
+    router.get("/marketplace/price_suggestions/352665").respond(
+        200, json={"Mint (M)": {"currency": "USD", "value": 30.0}}
+    )
+    router.get("/marketplace/stats/352665").respond(
+        200,
+        json={
+            "lowest_price": {"currency": "USD", "value": 20.0},
+            "num_for_sale": 12,
+            "blocked_from_sale": False,
+        },
+    )
+    router.get("/artists/3857").respond(200, json=make_artist(id=3857))
+    router.get("/artists/3857/releases").respond(
+        200, json=make_paginated_response("releases", [make_artist_release()])
+    )
+    router.get("/masters/3719").respond(200, json=make_master(id=3719))
+    router.get("/masters/3719/versions").respond(
+        200, json=make_paginated_response("versions", [make_master_version()])
+    )
+    router.get("/labels/647").respond(200, json=make_label(id=647))
+    router.get("/labels/647/releases").respond(
+        200, json=make_paginated_response("releases", [make_label_release()])
+    )
+    router.get("/database/search").respond(
+        200, json=make_paginated_response("results", [make_search_result()])
+    )
+
+
+DATABASE_RATING_READS: list[Sent] = [
+    ("GET", "/releases/352665", None),
+    ("GET", "/releases/352665/rating", None),
+    ("GET", USER_RATING, None),
+]
+
+DATABASE_OTHER_READS: list[Sent] = [
+    ("GET", "/releases/352665/stats", None),
+    ("GET", "/marketplace/price_suggestions/352665", None),
+    ("GET", "/marketplace/stats/352665", None),
+    ("GET", "/artists/3857", None),
+    ("GET", "/artists/3857/releases", None),
+    ("GET", "/masters/3719", None),
+    ("GET", "/masters/3719/versions", None),
+    ("GET", "/labels/647", None),
+    ("GET", "/labels/647/releases", None),
+    ("GET", "/database/search", None),
+    ("GET", "/database/search", None),
+]
 
 
 class TestDatabaseExample:
-    """examples/database.py: reads around one rating set and removed."""
+    """examples/database.py: reads only by default; opted in, a rating set and removed."""
 
-    def test_requests(self, respx_mock, run_example):
-        respx_mock.get("/releases/352665").respond(
-            200,
-            json={
-                **make_release(id=352665),
-                "artists": [make_artist(id=3857)],
-            },
-        )
-        respx_mock.get("/releases/352665/rating").respond(
-            200, json=make_community_rating(release_id=352665)
-        )
-        user_rating = make_user_release_rating(
-            release_id=352665, username="your_username"
-        )
-        respx_mock.get("/releases/352665/rating/your_username").respond(
-            200, json=user_rating
-        )
-        respx_mock.put("/releases/352665/rating/your_username").respond(
-            201, json=user_rating
-        )
-        respx_mock.delete("/releases/352665/rating/your_username").respond(204)
-        respx_mock.get("/releases/352665/stats").respond(200, json=make_release_stats())
-        respx_mock.get("/marketplace/price_suggestions/352665").respond(
-            200, json={"Mint (M)": {"currency": "USD", "value": 30.0}}
-        )
-        respx_mock.get("/marketplace/stats/352665").respond(
-            200,
-            json={
-                "lowest_price": {"currency": "USD", "value": 20.0},
-                "num_for_sale": 12,
-                "blocked_from_sale": False,
-            },
-        )
-        respx_mock.get("/artists/3857").respond(200, json=make_artist(id=3857))
-        respx_mock.get("/artists/3857/releases").respond(
-            200, json=make_paginated_response("releases", [make_artist_release()])
-        )
-        respx_mock.get("/masters/3719").respond(200, json=make_master(id=3719))
-        respx_mock.get("/masters/3719/versions").respond(
-            200, json=make_paginated_response("versions", [make_master_version()])
-        )
-        respx_mock.get("/labels/647").respond(200, json=make_label(id=647))
-        respx_mock.get("/labels/647/releases").respond(
-            200, json=make_paginated_response("releases", [make_label_release()])
-        )
-        respx_mock.get("/database/search").respond(
-            200, json=make_paginated_response("results", [make_search_result()])
-        )
+    def test_default_run_only_reads(self, respx_mock, run_example):
+        # Not rated yet: only the missing opt-in keeps the rating writes away.
+        _route_database(respx_mock, my_rating=0)
 
         run_example("database.py")
 
+        assert _sent(respx_mock) == [*DATABASE_RATING_READS, *DATABASE_OTHER_READS]
+
+    def test_requests(self, respx_mock, run_example):
+        _route_database(respx_mock, my_rating=0)
+        respx_mock.put(USER_RATING).respond(
+            201,
+            json=make_user_release_rating(
+                release_id=352665, username="your_username", rating=5
+            ),
+        )
+        respx_mock.delete(USER_RATING).respond(204)
+
+        run_example("database.py", writes=True)
+
         assert _sent(respx_mock) == [
-            ("GET", "/releases/352665", None),
-            ("GET", "/releases/352665/rating", None),
-            ("GET", "/releases/352665/rating/your_username", None),
-            ("PUT", "/releases/352665/rating/your_username", {"rating": 5}),
-            ("DELETE", "/releases/352665/rating/your_username", None),
-            ("GET", "/releases/352665/stats", None),
-            ("GET", "/marketplace/price_suggestions/352665", None),
-            ("GET", "/marketplace/stats/352665", None),
-            ("GET", "/artists/3857", None),
-            ("GET", "/artists/3857/releases", None),
-            ("GET", "/masters/3719", None),
-            ("GET", "/masters/3719/versions", None),
-            ("GET", "/labels/647", None),
-            ("GET", "/labels/647/releases", None),
-            ("GET", "/database/search", None),
-            ("GET", "/database/search", None),
+            *DATABASE_RATING_READS,
+            ("PUT", USER_RATING, {"rating": 5}),
+            ("DELETE", USER_RATING, None),
+            *DATABASE_OTHER_READS,
         ]
+
+    def test_an_existing_rating_is_left_untouched(self, respx_mock, run_example):
+        _route_database(respx_mock, my_rating=3)
+
+        run_example("database.py", writes=True)
+
+        # No PUT or DELETE reaches the rating the user already gave.
+        assert _sent(respx_mock) == [*DATABASE_RATING_READS, *DATABASE_OTHER_READS]
+
+
+UPLOADS = [
+    ("add", "add_items.csv"),
+    ("change", "update_items.csv"),
+    ("delete", "delete_items.csv"),
+]
+
+
+def _route_advanced_reads(router: MockRouter) -> None:
+    """Route every read of examples/advanced.py that runs whatever the opt-in."""
+    router.get("/releases/999999999").respond(
+        404, json={"message": "Release not found."}
+    )
+    router.get("/releases/352665").respond(200, json=make_release(id=352665))
+    router.get("/artists/3857").respond(200, json=make_artist(id=3857))
+    # Earlier jobs, with ids of their own: the opted-in run must poll the job
+    # it just started, never one the list returned.
+    router.get("/inventory/export").respond(
+        200, json=make_paginated_response("items", [make_export(id=8)])
+    )
+    router.get("/inventory/upload").respond(
+        200, json=make_paginated_response("items", [make_upload(id=10)])
+    )
+    router.get("/lists/12345").respond(200, json=make_list(id=12345))
+    router.get("/users/jmfontaine/lists").respond(
+        200, json=make_paginated_response("lists", [make_list_summary()])
+    )
+    router.get("/users/jmfontaine").respond(200, json=make_user(username="jmfontaine"))
+    router.get("/users/jmfontaine/contributions").respond(
+        200,
+        json=make_paginated_response("contributions", [make_release(id=352665)]),
+    )
+    router.get("/users/jmfontaine/submissions").respond(
+        200,
+        json={
+            **make_paginated_response("submissions", []),
+            "submissions": {
+                "artists": [make_artist(id=3857)],
+                "labels": [make_label(id=647)],
+                "releases": [make_release(id=352665)],
+            },
+        },
+    )
+
+
+ADVANCED_HEAD_READS: list[Sent] = [
+    ("GET", "/releases/999999999", None),
+    ("GET", "/releases/352665", None),
+    ("GET", "/releases/352665", None),
+    ("GET", "/artists/3857", None),
+    ("GET", "/releases/352665", None),
+]
+
+ADVANCED_LIST_READS: list[Sent] = [
+    ("GET", "/lists/12345", None),
+    ("GET", "/users/jmfontaine/lists", None),
+    ("GET", "/users/jmfontaine", None),
+]
+
+ADVANCED_TAIL_READS: list[Sent] = [
+    ("GET", "/users/jmfontaine/contributions", None),
+    ("GET", "/users/jmfontaine/submissions", None),
+    ("GET", "/users/jmfontaine/submissions", None),
+    ("GET", "/users/jmfontaine/submissions", None),
+]
+
+
+def _advanced_sandbox(monkeypatch, tmp_path: Path) -> None:
+    """Home and the working directory of examples/advanced.py, with its upload files."""
+    # The example's SQLite cache lives under Path.home(), and its export
+    # download and uploads use the working directory. Patching Path.home
+    # rather than HOME also holds on Windows, which reads USERPROFILE.
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.chdir(tmp_path)
+    for _, filename in UPLOADS:
+        (tmp_path / filename).write_text("release_id,price\n352665,25.00\n")
 
 
 class TestAdvancedExample:
-    """examples/advanced.py: inventory uploads and a profile update among reads."""
+    """examples/advanced.py: reads only by default; opted in, exports, uploads, profile."""
+
+    def test_default_run_only_reads(
+        self, respx_mock, run_example, monkeypatch, tmp_path: Path
+    ):
+        _advanced_sandbox(monkeypatch, tmp_path)
+        _route_advanced_reads(respx_mock)
+
+        run_example("advanced.py")
+
+        assert _sent(respx_mock) == [
+            *ADVANCED_HEAD_READS,
+            ("GET", "/inventory/export", None),
+            ("GET", "/inventory/upload", None),
+            *ADVANCED_LIST_READS,
+            *ADVANCED_TAIL_READS,
+        ]
 
     def test_requests(self, respx_mock, run_example, monkeypatch, tmp_path: Path):
-        # The example's SQLite cache lives under Path.home(), and its export
-        # download and uploads use the working directory. Patching Path.home
-        # rather than HOME also holds on Windows, which reads USERPROFILE.
-        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-        monkeypatch.chdir(tmp_path)
-        for name in ("add_items.csv", "update_items.csv", "delete_items.csv"):
-            (tmp_path / name).write_text("release_id,price\n352665,25.00\n")
-
-        respx_mock.get("/releases/999999999").respond(
-            404, json={"message": "Release not found."}
-        )
-        respx_mock.get("/releases/352665").respond(200, json=make_release(id=352665))
-        respx_mock.get("/artists/3857").respond(200, json=make_artist(id=3857))
+        _advanced_sandbox(monkeypatch, tmp_path)
+        _route_advanced_reads(respx_mock)
         respx_mock.post("/inventory/export").respond(
             200, headers={"Location": "https://api.discogs.com/inventory/export/9"}
-        )
-        respx_mock.get("/inventory/export").respond(
-            200, json=make_paginated_response("items", [make_export(id=9)])
         )
         respx_mock.get("/inventory/export/9").respond(
             200, json=make_export(id=9, status="success")
@@ -574,66 +777,30 @@ class TestAdvancedExample:
                     "Location": f"https://api.discogs.com/inventory/upload/{job_id}"
                 },
             )
-        respx_mock.get("/inventory/upload").respond(
-            200, json=make_paginated_response("items", [make_upload(id=11)])
-        )
         respx_mock.get("/inventory/upload/11").respond(200, json=make_upload(id=11))
-        respx_mock.get("/lists/12345").respond(200, json=make_list(id=12345))
-        respx_mock.get("/users/jmfontaine/lists").respond(
-            200, json=make_paginated_response("lists", [make_list_summary()])
-        )
-        respx_mock.get("/users/jmfontaine").respond(
-            200, json=make_user(username="jmfontaine")
-        )
         respx_mock.post("/users/your_username").respond(
             200, json=make_user(username="your_username")
         )
-        respx_mock.get("/users/jmfontaine/contributions").respond(
-            200,
-            json=make_paginated_response("contributions", [make_release(id=352665)]),
-        )
-        respx_mock.get("/users/jmfontaine/submissions").respond(
-            200,
-            json={
-                **make_paginated_response("submissions", []),
-                "submissions": {
-                    "artists": [make_artist(id=3857)],
-                    "labels": [make_label(id=647)],
-                    "releases": [make_release(id=352665)],
-                },
-            },
-        )
 
-        run_example("advanced.py")
+        run_example("advanced.py", writes=True)
 
-        uploads = [
-            ("add", "add_items.csv"),
-            ("change", "update_items.csv"),
-            ("delete", "delete_items.csv"),
-        ]
         assert _sent(respx_mock) == [
-            ("GET", "/releases/999999999", None),
-            ("GET", "/releases/352665", None),
-            ("GET", "/releases/352665", None),
-            ("GET", "/artists/3857", None),
-            ("GET", "/releases/352665", None),
-            ("POST", "/inventory/export", None),
+            *ADVANCED_HEAD_READS,
             ("GET", "/inventory/export", None),
+            ("POST", "/inventory/export", None),
             ("GET", "/inventory/export/9", None),
             ("GET", "/inventory/export/9/download", None),
+            ("GET", "/inventory/upload", None),
             *[
                 (
                     "POST",
                     f"/inventory/upload/{kind}",
                     {"upload": (filename, "text/csv")},
                 )
-                for kind, filename in uploads
+                for kind, filename in UPLOADS
             ],
-            ("GET", "/inventory/upload", None),
             ("GET", "/inventory/upload/11", None),
-            ("GET", "/lists/12345", None),
-            ("GET", "/users/jmfontaine/lists", None),
-            ("GET", "/users/jmfontaine", None),
+            *ADVANCED_LIST_READS,
             (
                 "POST",
                 "/users/your_username",
@@ -643,8 +810,5 @@ class TestAdvancedExample:
                     "curr_abbr": "USD",
                 },
             ),
-            ("GET", "/users/jmfontaine/contributions", None),
-            ("GET", "/users/jmfontaine/submissions", None),
-            ("GET", "/users/jmfontaine/submissions", None),
-            ("GET", "/users/jmfontaine/submissions", None),
+            *ADVANCED_TAIL_READS,
         ]

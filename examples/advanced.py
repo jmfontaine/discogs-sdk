@@ -12,8 +12,15 @@ Covers:
   - Lists
   - User profile and contributions
   - Submissions by type (artists, labels)
+
+By default this example only reads. Set DISCOGS_EXAMPLE_WRITES=1 to also run
+the writes, which change the account the token belongs to: requesting an
+inventory export, uploading inventory changes (which put listings up for sale
+at once) and editing the profile. Each one says what it changes before it runs;
+none of them can be undone by the example.
 """
 
+import os
 from pathlib import Path
 
 import httpx2
@@ -31,6 +38,10 @@ from discogs_sdk import (
     RequestEvent,
     ValidationError,
 )
+
+# The writes below run only when DISCOGS_EXAMPLE_WRITES is "1".
+WRITES = os.environ.get("DISCOGS_EXAMPLE_WRITES") == "1"
+WRITES_OFF = "Skipping {}: set DISCOGS_EXAMPLE_WRITES=1 to enable the writes."
 
 # Reads DISCOGS_TOKEN from the environment, or pass token="..." explicitly.
 client = Discogs()
@@ -245,42 +256,57 @@ client = Discogs(token="YOUR_TOKEN_HERE")
 
 
 # ━━ Exports (inventory CSV) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Request a new inventory export. The call returns the new job's id.
-export_id = client.exports.request()
-
 # List available exports.
 for export in client.exports.list():
     print(f"  Export #{export.id}: {export.status} ({export.created_at})")
 
-# Get the export's status. Status reads always reach the API, even with caching
-# on, but a resolved proxy keeps its data: poll with a new get() call each time.
-export = client.exports.get(export_id)
-print(f"Status: {export.status}")
+if WRITES:
+    print("Writing: requesting a new export of your inventory.")
+    # Request a new inventory export. The call returns the new job's id.
+    export_id = client.exports.request()
 
-# Download the CSV once the export has finished.
-csv_bytes = client.exports.download(export_id)
-with open("inventory.csv", "wb") as f:
-    f.write(csv_bytes)
+    # Get the export's status. Status reads always reach the API, even with
+    # caching on, but a resolved proxy keeps its data: poll with a new get()
+    # call each time.
+    export = client.exports.get(export_id)
+    print(f"Status: {export.status}")
+
+    # Download the CSV once the export has finished.
+    csv_bytes = client.exports.download(export_id)
+    with open("inventory.csv", "wb") as f:
+        f.write(csv_bytes)
+else:
+    print(WRITES_OFF.format("requesting an inventory export"))
 
 
 # ━━ Uploads (inventory CSV import) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# Upload a CSV to add items to your inventory. Each upload returns its job's id.
-upload_id = client.uploads.create(file="add_items.csv")
-
-# Upload a CSV to modify existing items.
-client.uploads.change(file="update_items.csv")
-
-# Upload a CSV to delete items.
-client.uploads.delete(file="delete_items.csv")
-
 # List recent uploads.
 for upload in client.uploads.list():
     print(f"  Upload #{upload.id}: {upload.status} ({upload.filename})")
 
-# Get the details of the first upload. Like an export, poll with a new get()
-# call each time: the read bypasses the cache, the resolved proxy does not refresh.
-upload = client.uploads.get(upload_id)
-print(f"Status: {upload.status}")
+if WRITES:
+    print(
+        "Writing: uploading add_items.csv, update_items.csv and delete_items.csv, "
+        "which add, change and delete listings in your inventory.  Listings the "
+        "uploads add or change are marked For Sale at once."
+    )
+    # Upload a CSV to add items to your inventory. Each upload returns its
+    # job's id.
+    upload_id = client.uploads.create(file="add_items.csv")
+
+    # Upload a CSV to modify existing items.
+    client.uploads.change(file="update_items.csv")
+
+    # Upload a CSV to delete items.
+    client.uploads.delete(file="delete_items.csv")
+
+    # Get the details of the first upload. Like an export, poll with a new get()
+    # call each time: the read bypasses the cache, the resolved proxy does not
+    # refresh.
+    upload = client.uploads.get(upload_id)
+    print(f"Status: {upload.status}")
+else:
+    print(WRITES_OFF.format("the inventory uploads"))
 
 
 # ━━ Lists ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -302,12 +328,20 @@ user = client.users.get("jmfontaine")
 print(f"{user.username}: {user.name}")
 print(f"Location: {user.location}")
 
-# Update your own profile (needs a personal token or OAuth).
-client.users.get("your_username").update(
-    name="New Display Name",
-    location="Brooklyn, NY",
-    curr_abbr="USD",
-)
+if WRITES:
+    print(
+        "Writing: setting the real name, location and marketplace currency of "
+        "the your_username profile to New Display Name, Brooklyn, NY and USD.  "
+        "The example does not restore the old values."
+    )
+    # Update your own profile (needs a personal token or OAuth).
+    client.users.get("your_username").update(
+        name="New Display Name",
+        location="Brooklyn, NY",
+        curr_abbr="USD",
+    )
+else:
+    print(WRITES_OFF.format("the profile update"))
 
 # ━━ User contributions and submissions ━━━━━━━━━━━━━━━━━━━━━━━━━━━
 user = client.users.get("jmfontaine")

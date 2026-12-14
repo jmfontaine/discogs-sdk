@@ -70,8 +70,10 @@ created = client.marketplace.listings.create(
     release_id=352665,
     condition="Mint (M)",  # one of the Condition literals
     price=25.00,
-)  # status defaults to "For Sale"
+    status="Draft",  # not put up for sale; status defaults to "For Sale"
+)
 print(created.listing_id)
+client.marketplace.listings.delete(created.listing_id)  # remove the draft
 ```
 
 ## Behaviour differences

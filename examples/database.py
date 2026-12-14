@@ -7,9 +7,19 @@ Covers:
   - Master: get, list versions with filters
   - Label: get, list releases
   - Search: query with filters, pagination
+
+By default this example only reads. Set DISCOGS_EXAMPLE_WRITES=1 to also run
+the rating writes, which rate The Downward Spiral as the user and then remove
+that rating. They run only when the user has not rated it: an existing rating
+is left as it is.
 """
 
+import os
+
 from discogs_sdk import Discogs
+
+# The writes below run only when DISCOGS_EXAMPLE_WRITES is "1".
+WRITES = os.environ.get("DISCOGS_EXAMPLE_WRITES") == "1"
 
 # Reads DISCOGS_TOKEN from the environment, or pass token="..." explicitly.
 client = Discogs()
@@ -30,11 +40,19 @@ print(f"Average: {community.rating.average}, Count: {community.rating.count}")
 my_rating = client.releases.get(352665).rating.get(username="your_username")
 print(f"My rating: {my_rating.rating}")
 
-# Set your rating (1-5).
-client.releases.get(352665).rating.update(username="your_username", rating=5)
+# Ratings run from 1 to 5, so a rating of 1 or more is one you gave: the writes
+# below run only without one, so they never replace or remove your own.
+if not WRITES:
+    print("Skipping the rating writes: set DISCOGS_EXAMPLE_WRITES=1 to enable them.")
+elif my_rating.rating:
+    print(f"You rated this release {my_rating.rating}; leaving that rating as it is.")
+else:
+    print("Writing: rating The Downward Spiral 5, then removing that rating.")
+    # Set your rating (1-5).
+    client.releases.get(352665).rating.update(username="your_username", rating=5)
 
-# Remove your rating.
-client.releases.get(352665).rating.delete(username="your_username")
+    # Remove your rating.
+    client.releases.get(352665).rating.delete(username="your_username")
 
 # Release stats — num_have / num_want (requires auth for full data).
 stats = client.releases.get(352665).stats.get()
