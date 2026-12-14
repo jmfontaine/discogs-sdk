@@ -171,6 +171,9 @@ revokes your application's access, so store it: later clients take it as argumen
 `DISCOGS_ACCESS_TOKEN_SECRET`, with the consumer pair from `DISCOGS_CONSUMER_KEY` and `DISCOGS_CONSUMER_SECRET`, and
 need no new authorization.
 
+`RequestToken` and `AccessToken` leave their fields out of `repr()` and `str()`, so printing or logging one, or a
+traceback that shows one, exposes no token, secret or authorization URL. Read each value as an attribute, as above.
+
 `async_get_request_token` and `async_get_access_token` take the same arguments and return the same `RequestToken` and
 `AccessToken`, as coroutines for `AsyncDiscogs`:
 
