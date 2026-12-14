@@ -142,7 +142,8 @@ How to run the tests is in [CONTRIBUTING.md](CONTRIBUTING.md#testing). The invar
   what a killed run left; writes stay in the suite's own scratch folder, never folder 1 (Uncategorized). A folder of
   another name and an untagged want are the owner's and are never touched. So is an exact-name folder holding a
   release the suite never adds there, and finding one stops the sweep before its first deletion (a skip locally, a
-  failure on GitHub Actions). How the sweep, the tagging and the one uncovered window work is documented in
+  failure on GitHub Actions), as does a listed copy without an `instance_id`, which its delete needs. How the sweep,
+  the tagging and the one uncovered window work is documented in
   `tests/integration/conftest.py` and `tests/integration/test_wantlist.py`. `tests/test_integration_safety.py` runs
   those flows against mocks to prove nothing else is deleted
 - To stub `eventually()`, patch the `time` name in `tests/integration/conftest.py`, as the autouse fixture in

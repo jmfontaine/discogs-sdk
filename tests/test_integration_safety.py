@@ -194,7 +194,7 @@ class TestFolderSweep:
             ),
             pytest.param(
                 LIFECYCLE_FOLDER_NAME,
-                [{**CREATED_INSTANCE, "folder_id": SCRATCH_FOLDER_ID}],
+                [CREATED_INSTANCE],
                 id="lifecycle-holding-a-release",
             ),
             pytest.param(
