@@ -3,16 +3,18 @@
 
 Three independent checks:
 
-1. Every route in the local Discogs API reference is reachable through the SDK,
-   and the SDK calls no route the reference does not document. The reference
-   lives in ``reference/discogs_api/`` and is git-ignored, so this runs only where
-   that copy is present.
+1. Every endpoint (HTTP method and route) in the local Discogs API reference is
+   reachable through the SDK, and the SDK sends no method and route pair the
+   reference does not document. The reference lives in ``reference/discogs_api/``
+   and is git-ignored, so this runs only where that copy is present. Each route
+   line in the reference follows, past blank lines, the link naming its method,
+   such as ``[DELETE](Marketplace.md#...)``; a route without one stops the check.
 
-   Scope: routes only. The SDK side comes from the extractor in
+   Scope: methods and routes only. The SDK side comes from the extractor in
    ``scripts/generate_endpoints.py``, which also writes ``docs/endpoints.md``
    (one row per verb and route; ``just generate-endpoints``). The reference
    documents parameters in prose, which neither extracts, so a pass means no
-   route has drifted -- not that every operation and parameter is implemented.
+   endpoint has drifted -- not that every parameter is implemented.
 
 2. Every ```json``` example block in the reference is claimed by exactly one
    ``Example`` in ``tests/documented_payloads.py``. Every claimed payload body,
@@ -46,7 +48,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from generate_endpoints import ExtractionError, normalise_route, sdk_routes
+from generate_endpoints import ExtractionError, build_map, normalise_route
 
 ROOT = Path(__file__).resolve().parent.parent
 API_DOCS = ROOT / "reference" / "discogs_api"
@@ -96,36 +98,72 @@ UPSTREAM_MISSING_FEATURES: dict[str, str] = {
 }
 
 
-def _documented_routes() -> set[str]:
-    """Route templates from the local API reference copy."""
-    found = {
-        normalise_route(raw)
-        for doc in sorted(API_DOCS.glob("*.md"))
-        for raw in re.findall(r"^`(/[^`\n]+)`$", doc.read_text(), re.MULTILINE)
-    }
-    found.discard("")
+# An HTTP method and a ``{}``-normalised route template.
+Endpoint = tuple[str, str]
+
+_ROUTE_LINE_RE = re.compile(r"^`(/[^`\n]+)`$")
+_METHOD_LINK_RE = re.compile(r"^\[([A-Z]+)\]\([^()\s]+\)$")
+
+
+class ReferenceFormatError(Exception):
+    """A route line in the reference without the method link before it."""
+
+
+def _page_endpoints(text: str, name: str) -> set[Endpoint]:
+    """The endpoints one reference page documents.
+
+    A route line pairs with the method link on the last non-blank line before it.
+    """
+    found: set[Endpoint] = set()
+    method: str | None = None
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        if route := _ROUTE_LINE_RE.match(line):
+            if method is None:
+                raise ReferenceFormatError(
+                    f"{name}:{number}: route {route[1]} does not follow a method link"
+                )
+            found.add((method, normalise_route(route[1])))
+        link = _METHOD_LINK_RE.match(line)
+        method = link[1] if link else None
     return found
 
 
+def _documented_endpoints() -> set[Endpoint]:
+    """The endpoints the local API reference copy documents."""
+    return {
+        endpoint
+        for doc in sorted(API_DOCS.glob("*.md"))
+        for endpoint in _page_endpoints(doc.read_text(), doc.name)
+    }
+
+
+def _compare(documented: set[Endpoint], reached: set[Endpoint]) -> bool:
+    """Report each documented endpoint the SDK never sends and each it sends that
+    the reference lacks; true when there is neither."""
+    missing = sorted(documented - reached, key=lambda e: (e[1], e[0]))
+    unknown = sorted(reached - documented, key=lambda e: (e[1], e[0]))
+
+    print(f"Documented endpoints : {len(documented)}")
+    print(f"Reached by the SDK   : {len(documented & reached)}")
+    for verb, route in missing:
+        print(f"  UNREACHED     {verb} {route}", file=sys.stderr)
+    for verb, route in unknown:
+        print(f"  UNDOCUMENTED  {verb} {route}", file=sys.stderr)
+    if not missing and not unknown:
+        print("OK: the SDK reaches every documented endpoint, and no others.")
+    return not missing and not unknown
+
+
 def _check_sdk() -> bool:
-    documented = _documented_routes()
     try:
-        reached = sdk_routes()
-    except ExtractionError as exc:
+        documented = _documented_endpoints()
+        reached = build_map().endpoints()
+    except (ReferenceFormatError, ExtractionError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return False
-    missing = sorted(documented - reached)
-    unknown = sorted(reached - documented)
-
-    print(f"Documented routes  : {len(documented)}")
-    print(f"Reached by the SDK : {len(documented & reached)}")
-    for route in missing:
-        print(f"  UNREACHED     {route}", file=sys.stderr)
-    for route in unknown:
-        print(f"  UNDOCUMENTED  {route}", file=sys.stderr)
-    if not missing and not unknown:
-        print("OK: the SDK reaches every documented route, and no others.")
-    return not missing and not unknown
+    return _compare(documented, reached)
 
 
 # --- Check 2: every ```json``` example in the reference, cross-checked ------

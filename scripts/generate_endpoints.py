@@ -4,11 +4,11 @@
 One row per public SDK operation and route variant, with its HTTP verb, the call
 chain from ``client``, the return type and whether the call returns a page.
 
-This module is also the single extractor behind the route set that
+This module is also the single extractor behind the verb and route pairs that
 ``scripts/check_endpoint_coverage.py`` compares with the API reference
-(``sdk_routes()``), so the map and that check cannot disagree about which routes
-the SDK reaches. It reads only the SDK sources under ``src/discogs_sdk/``, never
-the git-ignored reference, so it runs in CI.
+(``EndpointMap.endpoints()``), so the map and that check cannot disagree about
+which endpoints the SDK reaches. It reads only the SDK sources under
+``src/discogs_sdk/``, never the git-ignored reference, so it runs in CI.
 
 How a method becomes rows. ``extract()`` interprets each public method of the
 async resources with a small symbolic evaluator, following ``self`` helper calls
@@ -166,9 +166,16 @@ class EndpointMap:
     operations: list[Row]
     oauth: list[Row]
 
+    def endpoints(self) -> set[tuple[str, str]]:
+        """Every ``(verb, route)`` pair, the route as a ``{}``-normalised template."""
+        return {
+            (row.verb, normalise_route(row.route))
+            for row in (*self.operations, *self.oauth)
+        }
+
     def routes(self) -> set[str]:
-        """Every route as ``{}``-normalised templates."""
-        return {normalise_route(row.route) for row in (*self.operations, *self.oauth)}
+        """Every route as a ``{}``-normalised template, whatever its verb."""
+        return {route for _, route in self.endpoints()}
 
 
 def _decorator_names(fn: _Function) -> set[str]:
@@ -840,11 +847,6 @@ def build_map(
         exported = _oauth_exports()
     extractor = Extractor(sources)
     return EndpointMap(extractor.extract(), extractor.extract_oauth(exported))
-
-
-def sdk_routes() -> set[str]:
-    """Every route the SDK sends, as ``{}``-normalised templates."""
-    return build_map().routes()
 
 
 _INTRO = """\
