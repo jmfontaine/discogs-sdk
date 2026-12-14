@@ -37,6 +37,12 @@ of the task that awaited first, so its `no_cache()` or `cache_only()` scope, or 
 Enter the scope before the first await, or call `get()` again inside it for a proxy of your own. Cancelling one waiting
 task leaves the request and the other tasks alone.
 
+Cancelling every waiting task, for example with `asyncio.timeout()`, does not cancel the request either. It runs to the
+end, its retries and the waits between them included, so a lookup that timed out can still send up to
+`max_retries + 1` requests. A model it fetches stays on the proxy, and the next await returns it without a request. To
+limit what an abandoned lookup costs, create the client with a lower `max_retries`: with `AsyncDiscogs(max_retries=0)`
+each lookup sends one request at most. See [Errors and retries](errors-and-retries.md#rate-limits-and-retries).
+
 A page returned by `.list()` or `search()` is a single-pass iterator for one consumer: call `.list()` or `search()`
 again for each thread, task and pass. See [One consumer, one pass](pagination.md#one-consumer-one-pass).
 
