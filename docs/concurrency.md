@@ -42,8 +42,8 @@ again for each thread, task and pass. See [One consumer, one pass](pagination.md
 
 `on_request` runs on the thread or task that made the request, once that request completes, so events arrive in
 completion order rather than start order, and with several threads the callback can run in several of them at once.
-`client.ratelimit` is the value from whichever live response completed last, not necessarily the one with the lowest
-`remaining`: under concurrency it is a hint for pacing, not a global count.
+`client.ratelimit` is the value from whichever live response carrying the rate-limit headers arrived last, not
+necessarily the one with the lowest `remaining`: under concurrency it is a hint for pacing, not a global count.
 
 The cache that `cache=True` builds locks internally. A custom `ResponseCache` needs its own locking whenever several
 threads share it, and with `AsyncDiscogs` that is always the case: the async client may call the cache from worker

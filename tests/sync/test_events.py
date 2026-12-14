@@ -110,6 +110,34 @@ class TestRequestEvents:
         assert [e.status_code for e in events] == [429]
         assert client.ratelimit == RateLimit(60, 14, 46)
 
+    @pytest.mark.parametrize("earlier", [None, RATELIMIT_HEADERS])
+    def test_ratelimit_of_a_retried_response_is_kept(self, earlier):
+        events: list[RequestEvent] = []
+        exhausted = {
+            "X-Discogs-Ratelimit": "60",
+            "X-Discogs-Ratelimit-Used": "60",
+            "X-Discogs-Ratelimit-Remaining": "0",
+            "Retry-After": "0",
+        }
+        with mock_router() as router:
+            responses = [] if earlier is None else [_ok(earlier)]
+            responses += [respx.MockResponse(429, headers=exhausted), _ok()]
+            router.get("/releases/352665").mock(side_effect=responses)
+            client = Discogs(token="t", max_retries=1, on_request=events.append)
+            if earlier is not None:
+                client._send("GET", f"{BASE_URL}/releases/352665")
+                assert client.ratelimit == RateLimit(60, 14, 46)
+                events.clear()
+            with patch("time.sleep"):
+                client._send("GET", f"{BASE_URL}/releases/352665")
+            client.close()
+
+        assert client.ratelimit == RateLimit(60, 60, 0)
+        (event,) = events
+        assert event.attempts == 2
+        assert event.status_code == 200
+        assert event.ratelimit is None
+
     def test_retries_produce_one_event_with_attempts(self):
         events: list[RequestEvent] = []
         with mock_router() as router:

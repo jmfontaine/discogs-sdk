@@ -46,7 +46,7 @@ from discogs_sdk._cache import (
     clear_generation,
     store_unless_cleared,
 )
-from discogs_sdk._events import RateLimit, RequestEvent
+from discogs_sdk._events import RequestEvent
 from discogs_sdk._exceptions import CacheError, CacheMissError
 
 if TYPE_CHECKING:
@@ -433,6 +433,7 @@ class AsyncDiscogs(BaseClient):
                 continue
 
             elapsed_ms = (time.monotonic() - t0) * 1000
+            ratelimit = self._record_ratelimit(response)
             logger.debug(
                 "HTTP response: %s %s -> %d (%.0fms)",
                 method,
@@ -556,7 +557,7 @@ class AsyncDiscogs(BaseClient):
                         elapsed_ms=elapsed_ms,
                         attempts=attempt + 1,
                         stored=stored,
-                        ratelimit=RateLimit.from_headers(response.headers),
+                        ratelimit=ratelimit,
                     )
                 )
                 if parse_error is not None:
