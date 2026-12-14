@@ -9,6 +9,7 @@ from email.utils import format_datetime
 from typing import Literal
 from urllib.parse import unquote
 
+import httpx2
 import pytest
 
 from discogs_sdk._base_client import (
@@ -17,6 +18,7 @@ from discogs_sdk._base_client import (
     BaseClient,
     build_oauth_header,
     maybe_raise,
+    raise_for_response,
 )
 from discogs_sdk._events import RateLimit, RequestEvent
 from discogs_sdk._exceptions import (
@@ -246,6 +248,27 @@ class TestMaybeRaise:
     def test_2xx_passes(self):
         maybe_raise(200, {"ok": True})  # should not raise
 
+    @pytest.mark.parametrize(
+        ("status", "phrase"),
+        [(101, "Switching Protocols"), (302, "Found"), (304, "Not Modified")],
+    )
+    def test_non_2xx_below_400_raises_with_a_fixed_message(self, status, phrase):
+        page = '<a href="https://example.com/next?token=secret">moved</a>'
+        with pytest.raises(DiscogsAPIError) as exc_info:
+            maybe_raise(status, page)
+        assert type(exc_info.value) is DiscogsAPIError
+        assert exc_info.value.status_code == status
+        assert exc_info.value.response_body == page
+        assert str(exc_info.value) == (
+            f"{status}: Unexpected status {status} ({phrase}): only a 2xx response "
+            "is a success"
+        )
+
+    def test_unknown_3xx_status_is_still_named(self):
+        with pytest.raises(DiscogsAPIError) as exc_info:
+            maybe_raise(399, "")
+        assert str(exc_info.value).startswith("399: Unexpected status 399 (")
+
     def test_401_raises_authentication_error(self):
         with pytest.raises(AuthenticationError) as exc_info:
             maybe_raise(401, {"message": "Unauthorized"})
@@ -317,6 +340,33 @@ class TestMaybeRaise:
         assert exc_info.value.method == "DELETE"
         assert exc_info.value.url == "https://api.discogs.com/marketplace/listings/1"
         assert exc_info.value.ratelimit == RateLimit(60, 14, 46)
+
+
+class TestRaiseForResponse:
+    @pytest.mark.parametrize("status", [302, 500])
+    def test_json_nested_too_deep_is_kept_as_text(self, status):
+        body = "[" * 200_000
+        request = httpx2.Request("GET", "https://api.discogs.com/releases/1")
+        response = httpx2.Response(status, text=body, request=request)
+        with pytest.raises(DiscogsAPIError) as exc_info:
+            raise_for_response(response)
+        assert exc_info.value.status_code == status
+        assert exc_info.value.response_body == body
+
+    @pytest.mark.parametrize("status", [302, 500])
+    @pytest.mark.parametrize("charset", ["utf-16", "base64"])
+    def test_body_its_charset_cannot_decode_is_read_as_utf8(self, status, charset):
+        request = httpx2.Request("GET", "https://api.discogs.com/releases/1")
+        response = httpx2.Response(
+            status,
+            content=b"Moved",
+            headers={"Content-Type": f"text/html; charset={charset}"},
+            request=request,
+        )
+        with pytest.raises(DiscogsAPIError) as exc_info:
+            raise_for_response(response)
+        assert exc_info.value.status_code == status
+        assert exc_info.value.response_body == "Moved"
 
 
 class TestErrorMessage:

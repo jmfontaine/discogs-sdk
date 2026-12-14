@@ -151,9 +151,11 @@ class AsyncDiscogs(BaseClient):
                 one. It keeps its transport configuration and its lifecycle:
                 ``close()`` never closes it. SDK credentials, User-Agent and
                 media type are applied per request without mutating its defaults,
-                and its own auth cannot replace them. With no SDK credentials its
-                authentication is preserved and its responses are not cached,
-                because the SDK cannot tell whose account they belong to.
+                and its own auth cannot replace them. A write never follows a
+                redirect, whatever its ``follow_redirects``. With no SDK
+                credentials its authentication is preserved and its responses are
+                not cached, because the SDK cannot tell whose account they belong
+                to.
             user_agent: Custom User-Agent string. Replaces the default entirely.
                 Should follow RFC 1945 product token format for best
                 compatibility with Discogs.
@@ -282,6 +284,12 @@ class AsyncDiscogs(BaseClient):
             # request, so it cannot overwrite the Authorization header we set.
             # Omitted entirely when unauthenticated, preserving custom-client auth.
             kwargs["auth"] = None
+        if method.upper() in _WRITE_METHODS:
+            # A write never follows a redirect, whatever an injected client says:
+            # the next hop would be sent after the first may have committed, and a
+            # transport failure there would be retried as if nothing was sent.
+            # The redirect itself then raises below, like any non-2xx answer.
+            kwargs["follow_redirects"] = False
 
         use_cache = (
             cacheable
@@ -453,9 +461,9 @@ class AsyncDiscogs(BaseClient):
             if not retryable:
                 success = 200 <= response.status_code < 300
                 parse_error: Exception | None = None
-                # Every response returned to the caller is parsed: an error status
-                # raises below instead, and a 1xx/3xx fails the parse as before.
-                if parse is not None and response.status_code < 400:
+                # Only a 2xx is returned to the caller, so only a 2xx is parsed:
+                # any other status raises below instead.
+                if parse is not None and success:
                     try:
                         parsed = parse(response.json())
                     except Exception as exc:  # noqa: BLE001 - raised after the event

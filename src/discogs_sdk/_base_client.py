@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from http import HTTPStatus
 from typing import Any, Literal, NoReturn, TypeVar
 
 import httpx2
@@ -247,20 +248,21 @@ def error_message(body: dict[str, Any] | str) -> str:
 def raise_for_response(response: httpx2.Response) -> None:
     """Single HTTP-error boundary, applied before any endpoint JSON parsing.
 
-    A failing response is decoded as JSON when possible; otherwise its text is
+    Any status outside 2xx fails, a redirect or ``304 Not Modified`` included. A
+    failing response is decoded as JSON when possible; otherwise its text is
     preserved verbatim, including an empty body, so gateway HTML and blank
     error pages surface as ``DiscogsAPIError`` rather than a JSON decode error.
     """
-    if response.status_code < 400:
+    if 200 <= response.status_code < 300:
         return
 
     body: dict[str, Any] | str
     try:
         decoded = response.json()
-    except ValueError:
-        body = response.text
+    except (ValueError, RecursionError):  # Recursion: JSON nested too deep
+        body = _body_text(response)
     else:
-        body = decoded if isinstance(decoded, dict) else response.text
+        body = decoded if isinstance(decoded, dict) else _body_text(response)
 
     maybe_raise(
         response.status_code,
@@ -272,6 +274,18 @@ def raise_for_response(response: httpx2.Response) -> None:
     )
 
 
+def _body_text(response: httpx2.Response) -> str:
+    """*response*'s text, or its bytes as UTF-8 when its declared charset fails."""
+    try:
+        return response.text
+    # The charset is the server's to name: a body it cannot decode raises
+    # UnicodeError (or its subclass, depending on the Python version), and a codec
+    # that is not a text encoding, such as base64, can raise anything,
+    # AssertionError included.
+    except Exception:  # noqa: BLE001
+        return response.content.decode("utf-8", errors="replace")
+
+
 def maybe_raise(
     status_code: int,
     body: dict[str, Any] | str,
@@ -281,16 +295,28 @@ def maybe_raise(
     method: str | None = None,
     url: str | None = None,
 ) -> None:
-    """Raise the ``DiscogsAPIError`` subclass matching an error *status_code*.
+    """Raise the ``DiscogsAPIError`` subclass matching a non-2xx *status_code*.
 
     *method*, *url* and *ratelimit* identify the failed request on the exception,
     whatever its class; *retry_after* only reaches ``RateLimitError``, raw and as
-    parsed by ``parse_retry_after()``.
+    parsed by ``parse_retry_after()``. A 1xx or 3xx status raises a plain
+    ``DiscogsAPIError`` with a fixed message, since such a body is no error
+    message and a redirect page may quote the ``Location`` it points to.
     """
-    if status_code < 400:
+    if 200 <= status_code < 300:
         return
 
-    message = error_message(body)
+    if status_code < 400:
+        try:
+            phrase = HTTPStatus(status_code).phrase
+        except ValueError:
+            phrase = "unknown status"
+        message = (
+            f"Unexpected status {status_code} ({phrase}): only a 2xx response is "
+            "a success"
+        )
+    else:
+        message = error_message(body)
 
     error_cls: type[DiscogsAPIError]
     match status_code:
@@ -332,6 +358,8 @@ _MAX_QUOTED_LOCATION = 200
 
 def job_id_from_location(response: httpx2.Response, *, listing: str) -> int:
     """The job id ending the ``Location`` header of an accepted job submission.
+
+    *response* is a 2xx: ``_send()`` raises for every other status first.
 
     Discogs answers an export request or an inventory upload with the new job's
     URL, absolute or relative, in ``Location``; a trailing slash and a query
