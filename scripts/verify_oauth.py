@@ -9,7 +9,7 @@ Run manually when you need to confirm OAuth works end-to-end:
 Requires DISCOGS_CONSUMER_KEY and DISCOGS_CONSUMER_SECRET in the environment
 (or in .env via direnv).
 
-On success, prints the access token and secret once, as the two .env lines to
+On success, prints the access token and secret once, in the .env lines to
 store for automated integration tests (DISCOGS_ACCESS_TOKEN,
 DISCOGS_ACCESS_TOKEN_SECRET). It never prints the consumer secret.
 """
@@ -90,8 +90,9 @@ def main() -> None:
     # ── Done ─────────────────────────────────────────────────────────
     print("OAuth flow verified successfully.")
     print()
-    print("To use these tokens for integration tests, add to .env, next to")
-    print("DISCOGS_CONSUMER_KEY and DISCOGS_CONSUMER_SECRET:")
+    print("To use these tokens for integration tests, add to .env,")
+    print("next to DISCOGS_CONSUMER_SECRET:")
+    print(f"  DISCOGS_CONSUMER_KEY={consumer_key}")
     print(f"  DISCOGS_ACCESS_TOKEN={access.oauth_token}")
     print(f"  DISCOGS_ACCESS_TOKEN_SECRET={access.oauth_token_secret}")
 
