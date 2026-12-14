@@ -197,12 +197,20 @@ class TestFolderSweep:
                 [{**CREATED_INSTANCE, "folder_id": SCRATCH_FOLDER_ID}],
                 id="lifecycle-holding-a-release",
             ),
+            pytest.param(
+                SCRATCH_FOLDER_NAME,
+                [{k: v for k, v in CREATED_INSTANCE.items() if k != "instance_id"}],
+                id="scratch-copy-without-instance-id",
+            ),
         ],
     )
     def test_unexpected_contents_stop_the_sweep_before_any_deletion(
         self, client, monkeypatch, name, contents
     ):
-        """A folder of our name holding what we never put there is the owner's.
+        """A folder of our name that cannot be swept safely stops the sweep.
+
+        One holding a release we never put there is the owner's; one listing a
+        copy without an instance ID gives its delete nothing to name.
 
         A clean folder of ours is listed first, so a sweep that deleted as it
         went would already have removed it.
