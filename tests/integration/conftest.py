@@ -64,15 +64,27 @@ CRUD_RELEASE_ID = 9154868  # Pretty Hate Machine (for wantlist/collection CRUD)
 # story, and it only works for tagged objects.
 
 TEST_FOLDER_PREFIX = "discogs-sdk integration"
+SCRATCH_FOLDER_NAME = f"{TEST_FOLDER_PREFIX} scratch"
+LIFECYCLE_FOLDER_NAME = f"{TEST_FOLDER_PREFIX} lifecycle"
+# Every folder this suite creates, by exact name, with the releases it may hold
+# when the sweep finds it: only the scratch folder ever receives one.
+TEST_FOLDERS: dict[str, frozenset[int]] = {
+    SCRATCH_FOLDER_NAME: frozenset({CRUD_RELEASE_ID}),
+    LIFECYCLE_FOLDER_NAME: frozenset(),
+}
 WANT_MARKER = "added by the discogs-sdk integration suite"
 
 
 def delete_test_folders(client, username: str) -> None:
     """Delete every collection folder this suite owns, emptying it first.
 
-    Only folders whose name starts with ``TEST_FOLDER_PREFIX`` are touched, and
-    only this suite creates those, so the instances inside one are its own.
-    Discogs refuses to delete a non-empty folder, hence the two steps.
+    A folder is the suite's only when its name is exactly one in
+    ``TEST_FOLDERS`` and it holds nothing but the releases listed there for it.
+    The owner may name a folder anything, so a shared prefix proves nothing, and
+    neither does a matching name alone. Every matching folder is checked before
+    the first deletion: one holding anything else stops the sweep with nothing
+    deleted, through ``unavailable()``, which names the folder. Discogs refuses
+    to delete a non-empty folder, hence emptying it first.
 
     Each listing is materialised before anything is deleted: the paginator
     fetches pages as it is consumed, and removing items mid-iteration shifts the
@@ -84,20 +96,29 @@ def delete_test_folders(client, username: str) -> None:
     the folder if it never does, leaving it for the next run's sweep.
     """
     collection = client.users.get(username).collection
-    folders = [
-        folder
-        for folder in collection.folders.list()
-        if folder.name.startswith(TEST_FOLDER_PREFIX)
-    ]
-    for folder in folders:
-        _empty_folder(collection, folder)
+    claimed = []
+    for folder in collection.folders.list():
+        allowed = TEST_FOLDERS.get(folder.name)
+        if allowed is None:
+            continue
+        releases = collection.folders.get(folder.id).releases
+        items = list(releases.list())
+        foreign = sorted({item.id for item in items} - allowed)
+        if foreign:
+            unavailable(
+                f"Collection folder {folder.id} ({folder.name!r}) holds release(s) "
+                f"{', '.join(map(str, foreign))}, which this suite never adds "
+                "there, so it belongs to the account owner; refusing to delete "
+                "any folder"
+            )
+        claimed.append((folder, releases, items))
+    for folder, releases, items in claimed:
+        _empty_folder(folder, releases, items)
         collection.folders.delete(folder.id)
 
 
-def _empty_folder(collection, folder) -> None:
-    """Delete every copy ``folder`` lists, then wait until it lists none."""
-    releases = collection.folders.get(folder.id).releases
-    items = list(releases.list())
+def _empty_folder(folder, releases, items) -> None:
+    """Delete every copy in ``items``, then wait until ``folder`` lists none."""
     for item in items:
         assert item.instance_id is not None, (
             f"release {item.id} in folder {folder.id} has no instance_id, "
@@ -161,7 +182,7 @@ def scratch_folder(client, username):
     """
     delete_test_folders(client, username)
     folder = client.users.get(username).collection.folders.create(
-        name=f"{TEST_FOLDER_PREFIX} scratch"
+        name=SCRATCH_FOLDER_NAME
     )
     yield folder
     delete_test_folders(client, username)
