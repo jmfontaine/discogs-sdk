@@ -147,12 +147,25 @@ for item in user.collection.releases.get(352665).list():
 
 # ━━ Wantlist ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-# List wantlist (paginated), noting every release already wanted.
+# List wantlist (paginated), noting every release already wanted and each
+# (page number, want count) a page reported.
+wants = user.wantlist.list()
 wanted: set[int] = set()
-for want in user.wantlist.list():
+reported: set[tuple[int | None, int | None]] = set()
+for want in wants:
+    reported.add((wants.page, wants.total_items))
     wanted.add(want.id)
     if want.basic_information:
         print(f"  {want.basic_information.title} (rating: {want.rating})")
+reported.add((wants.page, wants.total_items))  # also an empty last page
+
+# Not seeing a want proves it absent only if the listing was complete: after a
+# write, Discogs can count a want before it lists it. Complete means every page
+# up to the last one, fetched or announced, was seen (iteration skips an empty
+# page), and each counted exactly the wants listed.
+last_page = max(wants.page or 0, wants.total_pages or 0)
+every_page = {page for page, _ in reported} == set(range(1, last_page + 1))
+complete = every_page and {count for _, count in reported} == {len(wanted)}
 
 # Everything below edits and then removes the want, so it runs only when this
 # example adds it: an existing want keeps its notes and rating.
@@ -160,6 +173,14 @@ if not WRITES:
     print(WRITES_OFF.format("the wantlist writes"))
 elif 352665 in wanted:
     print("The Downward Spiral is already wanted; leaving that want as it is.")
+elif not complete:
+    announced = "none" if wants.total_pages is None else wants.total_pages
+    print(
+        "Skipping the wantlist writes: the listing may hide The Downward Spiral. "
+        f"It listed {len(wanted)} distinct wants, the pages read reported these "
+        f"(page, count) pairs: {sorted(reported, key=str)}, and the page total "
+        f"the last one announced is {announced}."
+    )
 else:
     print(
         "Writing: adding The Downward Spiral to the wantlist, setting its notes "

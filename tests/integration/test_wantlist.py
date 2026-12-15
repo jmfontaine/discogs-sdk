@@ -7,6 +7,13 @@ untagged entry belongs to the account owner and is left alone. The one gap is a
 run that dies between the create and the tagging update; that entry stays
 untagged, and the next run skips this test rather than touch it.
 
+Not finding the release in the scan before the create proves it absent only
+when that scan saw every want: a listing still catching up after a write can
+count a want it does not show. So the test writes only when the distinct wants
+listed match the count every page reported; a missing or differing count skips
+it, or fails it on GitHub Actions, before any write. Finding its own tagged want
+needs no such check, so that scan stops there.
+
 The wantlist has no read for a single want, so finding one means scanning the
 listing. The test scans once before the create, then polls with one request per
 attempt until the count rises, and scans again to confirm. The count can rise
@@ -46,10 +53,22 @@ class TestWantlistCRUD:
         reads = 0  # wantlist GETs, counted from the pages each listing fetched
 
         scan = wantlist.list(per_page=FULL_PAGE)
-        existing = next((want for want in scan if want.id == CRUD_RELEASE_ID), None)
+        existing: Want | None = None
+        others: set[int] = set()  # distinct wants listed before ours, if any
+        # Each (page number, want count) a page reported. Iteration skips an
+        # empty page without yielding, so a number missing here went unseen.
+        reported: list[tuple[int | None, int | None]] = []
+        for want in scan:
+            if (scan.page, scan.total_items) not in reported:
+                reported.append((scan.page, scan.total_items))
+            if want.id == CRUD_RELEASE_ID:
+                existing = want
+                break
+            others.add(want.id)
+        if (scan.page, scan.total_items) not in reported:
+            reported.append((scan.page, scan.total_items))
         reads += scan.page or 1
         before = scan.total_items
-        assert before is not None, "the wantlist listing carried no item count"
         # A want the owner added carries their own notes and rating. Adding it
         # again would overwrite them, so leave it untouched. A tagged one is
         # debris from a killed run, and the create below simply overwrites it.
@@ -57,6 +76,28 @@ class TestWantlistCRUD:
             unavailable(
                 f"Release {CRUD_RELEASE_ID} is in the wantlist without this suite's "
                 "tag, so it belongs to the account owner; refusing to modify it"
+            )
+        if before is None:
+            unavailable(
+                "The wantlist listing carried no item count, so neither the scan "
+                "nor the reads can be checked; refusing to write"
+            )
+        # Not finding the want proves it absent only if the scan saw every want:
+        # a listing still catching up after a write can count a want it does not
+        # show, and that want may be the owner's. So the scan must have seen
+        # every page up to the last one, fetched or announced, each counting
+        # exactly the wants listed.
+        last_page = max(scan.page or 0, scan.total_pages or 0)
+        if existing is None and (
+            {page for page, _ in reported} != set(range(1, last_page + 1))
+            or {count for _, count in reported} != {len(others)}
+        ):
+            shown = ", ".join(f"page {page}: {count}" for page, count in reported)
+            unavailable(
+                f"The wantlist scan listed {len(others)} distinct wants, but its "
+                f"pages reported counts of {shown}, of {scan.total_pages} pages, "
+                f"so release {CRUD_RELEASE_ID} may be wanted already; refusing to "
+                "write"
             )
         # Overwriting the debris leaves the count where it was.
         expected = before if existing is not None else before + 1

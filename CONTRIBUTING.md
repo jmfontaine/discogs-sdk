@@ -175,9 +175,9 @@ just test-integration      # Personal token, and OAuth when its tokens are set
 `just test-integration` needs `DISCOGS_TOKEN`.
 
 **Use a disposable test account.** Some of these tests mutate account data: they add and remove collection
-instances, wantlist entries and folders. They only touch what they create and skip a wantlist entry that already
-exists, but a crash between creation and cleanup can still leave a stray entry behind. Never point them at an
-account whose collection, wantlist or inventory you care about.
+instances, wantlist entries and folders. They only touch what they create, and skip a wantlist entry that already
+exists or that an incomplete listing may hide, but a crash between creation and cleanup can still leave a stray entry
+behind. Never point them at an account whose collection, wantlist or inventory you care about.
 
 #### Personal token setup
 
