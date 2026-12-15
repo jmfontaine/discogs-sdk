@@ -191,11 +191,17 @@ if not WRITES:
 elif 352665 in wanted:
     print("The Downward Spiral is already wanted; leaving that want as it is.")
 elif not complete:
+    counted = "no want count" if count is None else f"a want count of {count}"
+    paged = (
+        "no page count"
+        if first.total_pages is None
+        else f"a page count of {first.total_pages}"
+    )
+    listed = f"{len(wanted)} distinct want{'' if len(wanted) == 1 else 's'}"
     print(
         "Skipping the wantlist writes: the listing may hide The Downward Spiral. "
-        f"Page 1 reported {count} wants on {first.total_pages} pages, and the "
-        f"scan listed {len(wanted)} before it ended or reached a page that "
-        "disagreed."
+        f"Page 1 reported {counted} and {paged}, and the scan listed {listed} "
+        "before it ended or reached a page that disagreed."
     )
 else:
     print(

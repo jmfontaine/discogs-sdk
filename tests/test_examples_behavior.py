@@ -482,7 +482,7 @@ class TestCollectionExample:
         self, respx_mock, run_example
     ):
         _route_collection_until_wantlist(respx_mock, [])
-        respx_mock.get(f"{COLLECTION_USER}/wants").mock(
+        listing = respx_mock.get(f"{COLLECTION_USER}/wants").mock(
             side_effect=[
                 respx.MockResponse(
                     200, json=_one_want_page([400027], page=1, pages=2, total=2)
@@ -505,6 +505,11 @@ class TestCollectionExample:
             ("POST", WANT, WANT_NOTES),
             ("DELETE", WANT, None),
         ]
+        # Each page is requested by number, never by following a link.
+        assert [
+            (call.request.url.params["page"], call.request.url.params["per_page"])
+            for call in listing.calls
+        ] == [("1", "100"), ("2", "100")]
 
     def test_a_failed_want_update_still_removes_the_created_want(
         self, respx_mock, run_example
