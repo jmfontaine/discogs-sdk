@@ -707,17 +707,34 @@ class TestWantlistLifecycle:
             "over_capacity",
         ],
     )
-    def test_incomplete_scan_skips_before_any_write(self, client, monkeypatch, scan):
-        """A want the scan missed may be the owner's: adding it would replace it."""
-        monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    @pytest.mark.parametrize(
+        ("github_actions", "outcome"),
+        [(None, Skipped), ("true", Failed)],
+        ids=["local", "github_actions"],
+    )
+    def test_incomplete_scan_stops_before_any_write(
+        self, client, monkeypatch, scan, github_actions, outcome
+    ):
+        """A want the scan missed may be the owner's: adding it would replace it.
+
+        Locally the test skips; on GitHub Actions a skip would hide the hole,
+        so it fails.
+        """
+        if github_actions is None:
+            monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+        else:
+            monkeypatch.setenv("GITHUB_ACTIONS", github_actions)
         with mock_router() as router:
             router.get(WANTLIST_PATH).mock(side_effect=in_turn(*scan))
 
-            with pytest.raises(Skipped):
+            # Both caught, so a skip where a failure is due fails this test
+            # instead of skipping it.
+            with pytest.raises((Skipped, Failed)) as stopped:
                 wantlist_workflow.TestWantlistCRUD().test_add_list_delete(
                     client, USERNAME
                 )
 
+            assert stopped.type is outcome
             # No PUT, POST or DELETE: the scan alone, one request per page.
             assert [call.request.method for call in router.calls] == ["GET"] * len(scan)
             assert [call.request.url.params["page"] for call in router.calls] == [
