@@ -815,15 +815,18 @@ class TestAdvancedExample:
         assert (tmp_path / "inventory.csv").read_bytes() == b"mine"
 
     def test_an_unfinished_export_is_not_downloaded(
-        self, respx_mock, run_example, monkeypatch, tmp_path: Path
+        self, respx_mock, run_example, monkeypatch, tmp_path: Path, capsys
     ):
         _advanced_sandbox(monkeypatch, tmp_path)
         sleeps = _no_sleep(monkeypatch)
         _route_advanced_reads_until_export(respx_mock)
         _route_export(respx_mock, ["processing"] * EXPORT_POLLS, download=False)
 
-        with pytest.raises(SystemExit, match=r"^Export #9 has not finished"):
+        with pytest.raises(SystemExit) as stopped:
             run_example("advanced.py", writes=True)
+
+        assert stopped.value.code == 0
+        assert capsys.readouterr().err.startswith("Export #9 has not finished")
 
         # A bounded number of fresh status reads, then the example stops:
         # no download and none of the writes after it.
