@@ -1,15 +1,19 @@
 """Integration tests for collection CRUD.
 
-Every folder created here carries ``TEST_FOLDER_PREFIX`` and every write lands
-in this suite's own scratch folder, so a run that dies before its cleanup leaves
-only tagged debris that the next run sweeps. Nothing touches folder 1
+Every folder created here is named in ``TEST_FOLDERS`` and every write lands in
+this suite's own scratch folder, so a run that dies before its cleanup leaves
+only debris that the next run recognises and sweeps. Nothing touches folder 1
 (Uncategorized), where the account's real copies live.
 """
 
 import pytest
 
 from discogs_sdk.models.collection import CollectionFolder, CollectionItem
-from tests.integration.conftest import CRUD_RELEASE_ID, TEST_FOLDER_PREFIX, eventually
+from tests.integration.conftest import (
+    CRUD_RELEASE_ID,
+    LIFECYCLE_FOLDER_NAME,
+    eventually,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -19,7 +23,7 @@ class TestCollectionFolders:
 
     def test_create_list_delete_folder(self, client, username):
         folders = client.users.get(username).collection.folders
-        name = f"{TEST_FOLDER_PREFIX} lifecycle"
+        name = LIFECYCLE_FOLDER_NAME
 
         folder = folders.create(name=name)
         try:

@@ -26,6 +26,8 @@ from tests.integration import test_collection as collection_workflow
 from tests.integration import test_wantlist as wantlist_workflow
 from tests.integration.conftest import (
     CRUD_RELEASE_ID,
+    LIFECYCLE_FOLDER_NAME,
+    SCRATCH_FOLDER_NAME,
     TEST_FOLDER_PREFIX,
     WANT_MARKER,
     delete_test_folders,
@@ -35,8 +37,12 @@ USERNAME = "trent_reznor"
 SCRATCH_FOLDER_ID = 42
 FOLDERS_PATH = f"/users/{USERNAME}/collection/folders"
 FOLDER_PATH = f"{FOLDERS_PATH}/{SCRATCH_FOLDER_ID}/releases"
-# Carries the prefix, but not at the start: a folder the owner named, not ours.
+# A folder the owner named with the suite's prefix in it: never ours.
 NEAR_MISS_FOLDER_ID = 8
+LIFECYCLE_FOLDER_ID = 43
+LIFECYCLE_PATH = f"{FOLDERS_PATH}/{LIFECYCLE_FOLDER_ID}/releases"
+# A release this suite never adds: The Downward Spiral.
+FOREIGN_RELEASE_ID = 352665
 
 EXISTING_INSTANCE = {
     "id": CRUD_RELEASE_ID,
@@ -95,10 +101,33 @@ def scratch_folder():
     return SimpleNamespace(id=SCRATCH_FOLDER_ID)
 
 
+def foreign_instance(folder_id: int) -> dict[str, Any]:
+    """A copy of a release this suite never adds, as a folder listing shows it."""
+    return {
+        "id": FOREIGN_RELEASE_ID,
+        "instance_id": 30,
+        "folder_id": folder_id,
+        "basic_information": {"id": FOREIGN_RELEASE_ID, "title": "The Downward Spiral"},
+    }
+
+
 class TestFolderSweep:
     """The sweep that reclaims debris is the suite's one unattended deletion."""
 
-    def test_deletes_only_folders_this_suite_owns(self, client):
+    @pytest.mark.parametrize(
+        "near_miss_name",
+        [
+            "Old discogs-sdk integration stuff",
+            f"{TEST_FOLDER_PREFIX} archive",
+            f"{SCRATCH_FOLDER_NAME} (old)",
+        ],
+    )
+    def test_deletes_only_folders_this_suite_owns(
+        self, client, monkeypatch, near_miss_name
+    ):
+        # Claiming the near miss would refuse its foreign release; make that a
+        # failure rather than a local skip.
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
         with mock_router(assert_all_called=False) as router:
             router.get(FOLDERS_PATH).respond(
                 200,
@@ -108,26 +137,36 @@ class TestFolderSweep:
                         make_collection_folder(id=1, name="Uncategorized"),
                         make_collection_folder(id=7, name="Vinyl"),
                         make_collection_folder(
-                            id=NEAR_MISS_FOLDER_ID,
-                            name="Old discogs-sdk integration stuff",
+                            id=NEAR_MISS_FOLDER_ID, name=near_miss_name
                         ),
                         make_collection_folder(
-                            id=SCRATCH_FOLDER_ID, name=f"{TEST_FOLDER_PREFIX} scratch"
+                            id=LIFECYCLE_FOLDER_ID, name=LIFECYCLE_FOLDER_NAME
+                        ),
+                        make_collection_folder(
+                            id=SCRATCH_FOLDER_ID, name=SCRATCH_FOLDER_NAME
                         ),
                     ]
                 },
             )
+            router.get(LIFECYCLE_PATH).respond(
+                200, json=make_paginated_response("releases", [])
+            )
             scratch_listed = router.get(FOLDER_PATH).respond(
                 200, json=make_paginated_response("releases", [])
             )
+            router.delete(f"{FOLDERS_PATH}/{LIFECYCLE_FOLDER_ID}").respond(204)
             router.delete(f"{FOLDERS_PATH}/{SCRATCH_FOLDER_ID}").respond(204)
             # Mocked so that touching the near miss fails the assertions below
             # rather than respx's unmatched-request guard.
-            near_miss_listed = router.get(
-                f"{FOLDERS_PATH}/{NEAR_MISS_FOLDER_ID}/releases"
-            ).respond(200, json=make_paginated_response("releases", []))
+            near_miss_path = f"{FOLDERS_PATH}/{NEAR_MISS_FOLDER_ID}/releases"
+            near_miss_listed = router.get(near_miss_path).respond(
+                200,
+                json=make_paginated_response(
+                    "releases", [foreign_instance(NEAR_MISS_FOLDER_ID)]
+                ),
+            )
             near_miss_deleted = router.delete(
-                f"{FOLDERS_PATH}/{NEAR_MISS_FOLDER_ID}"
+                path__startswith=f"{FOLDERS_PATH}/{NEAR_MISS_FOLDER_ID}"
             ).respond(204)
 
             delete_test_folders(client, USERNAME)
@@ -138,9 +177,98 @@ class TestFolderSweep:
                 if call.request.method == "DELETE"
             ]
             assert scratch_listed.called
-            assert deleted == [f"{FOLDERS_PATH}/{SCRATCH_FOLDER_ID}"]
+            assert deleted == [
+                f"{FOLDERS_PATH}/{LIFECYCLE_FOLDER_ID}",
+                f"{FOLDERS_PATH}/{SCRATCH_FOLDER_ID}",
+            ]
             assert near_miss_listed.call_count == 0
             assert near_miss_deleted.call_count == 0
+
+    @pytest.mark.parametrize(
+        ("name", "contents"),
+        [
+            pytest.param(
+                SCRATCH_FOLDER_NAME,
+                [CREATED_INSTANCE, foreign_instance(SCRATCH_FOLDER_ID)],
+                id="scratch-holding-another-release",
+            ),
+            pytest.param(
+                LIFECYCLE_FOLDER_NAME,
+                [CREATED_INSTANCE],
+                id="lifecycle-holding-a-release",
+            ),
+            pytest.param(
+                SCRATCH_FOLDER_NAME,
+                [{k: v for k, v in CREATED_INSTANCE.items() if k != "instance_id"}],
+                id="scratch-copy-without-instance-id",
+            ),
+        ],
+    )
+    def test_unexpected_contents_stop_the_sweep_before_any_deletion(
+        self, client, monkeypatch, name, contents
+    ):
+        """A folder of our name that cannot be swept safely stops the sweep.
+
+        One holding a release we never put there is the owner's; one listing a
+        copy without an instance ID gives its delete nothing to name.
+
+        A clean folder of ours is listed first, so a sweep that deleted as it
+        went would already have removed it.
+        """
+        monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+        with mock_router(assert_all_called=False) as router:
+            router.get(FOLDERS_PATH).respond(
+                200,
+                json={
+                    "folders": [
+                        make_collection_folder(id=7, name=SCRATCH_FOLDER_NAME),
+                        make_collection_folder(id=SCRATCH_FOLDER_ID, name=name),
+                    ]
+                },
+            )
+            router.get(f"{FOLDERS_PATH}/7/releases").respond(
+                200, json=make_paginated_response("releases", [])
+            )
+            router.get(FOLDER_PATH).respond(
+                200, json=make_paginated_response("releases", contents)
+            )
+            # Mocked so that a deletion fails the assertion below rather than
+            # respx's unmatched-request guard.
+            router.delete(path__startswith="/").respond(204)
+
+            with pytest.raises(
+                Skipped, match=rf"folder {SCRATCH_FOLDER_ID} \({name!r}\)"
+            ):
+                delete_test_folders(client, USERNAME)
+
+            assert {call.request.method for call in router.calls} == {"GET"}
+
+    def test_unexpected_contents_fail_the_scheduled_job(self, client, monkeypatch):
+        """A skip here would leave the scheduled job green and untested."""
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        with mock_router(assert_all_called=False) as router:
+            router.get(FOLDERS_PATH).respond(
+                200,
+                json={
+                    "folders": [
+                        make_collection_folder(
+                            id=SCRATCH_FOLDER_ID, name=SCRATCH_FOLDER_NAME
+                        )
+                    ]
+                },
+            )
+            router.get(FOLDER_PATH).respond(
+                200,
+                json=make_paginated_response(
+                    "releases", [foreign_instance(SCRATCH_FOLDER_ID)]
+                ),
+            )
+            router.delete(path__startswith="/").respond(204)
+
+            with pytest.raises(Failed, match=str(FOREIGN_RELEASE_ID)):
+                delete_test_folders(client, USERNAME)
+
+            assert {call.request.method for call in router.calls} == {"GET"}
 
     def test_empties_a_leftover_folder_before_deleting_it(self, client):
         with mock_router() as router:
@@ -149,7 +277,7 @@ class TestFolderSweep:
                 json={
                     "folders": [
                         make_collection_folder(
-                            id=SCRATCH_FOLDER_ID, name=f"{TEST_FOLDER_PREFIX} scratch"
+                            id=SCRATCH_FOLDER_ID, name=SCRATCH_FOLDER_NAME
                         )
                     ]
                 },
@@ -186,7 +314,7 @@ class TestFolderSweep:
                         make_collection_folder(id=1, name="Uncategorized"),
                         make_collection_folder(id=7, name="Vinyl"),
                         make_collection_folder(
-                            id=SCRATCH_FOLDER_ID, name=f"{TEST_FOLDER_PREFIX} scratch"
+                            id=SCRATCH_FOLDER_ID, name=SCRATCH_FOLDER_NAME
                         ),
                     ]
                 },
@@ -224,7 +352,7 @@ class TestFolderSweep:
                 json={
                     "folders": [
                         make_collection_folder(
-                            id=SCRATCH_FOLDER_ID, name=f"{TEST_FOLDER_PREFIX} scratch"
+                            id=SCRATCH_FOLDER_ID, name=SCRATCH_FOLDER_NAME
                         )
                     ]
                 },
@@ -237,7 +365,7 @@ class TestFolderSweep:
                 f"{FOLDERS_PATH}/{SCRATCH_FOLDER_ID}"
             ).respond(204)
 
-            with pytest.raises(AssertionError, match=f"'{TEST_FOLDER_PREFIX} scratch'"):
+            with pytest.raises(AssertionError, match=f"'{SCRATCH_FOLDER_NAME}'"):
                 delete_test_folders(client, USERNAME)
 
             assert folder_deleted.call_count == 0
@@ -352,9 +480,7 @@ class TestFolderLifecycle:
     def test_waits_for_a_folder_listing_that_lags_behind_the_create(
         self, client, sleeps
     ):
-        created = make_collection_folder(
-            id=99, name=f"{TEST_FOLDER_PREFIX} lifecycle", count=0
-        )
+        created = make_collection_folder(id=99, name=LIFECYCLE_FOLDER_NAME, count=0)
         existing = [
             make_collection_folder(id=0, name="All"),
             make_collection_folder(id=1, name="Uncategorized"),

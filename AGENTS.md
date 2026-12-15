@@ -138,9 +138,12 @@ How to run the tests is in [CONTRIBUTING.md](CONTRIBUTING.md#testing). The invar
   labelled `integration-failure` that names each failed job and step. GitHub disables cron workflows
   after 60 days without repository activity, so re-enable it if the repo goes quiet
 - The live suite never resets the account. Each writing test removes what it created in a `finally` block, and
-  tags everything it creates (`TEST_FOLDER_PREFIX`, `WANT_MARKER`) so the *next* run reclaims what a killed run left;
-  writes stay in the suite's own scratch folder, never folder 1 (Uncategorized). An untagged want is the owner's and
-  is never touched. How the sweep, the tagging and the one uncovered window work is documented in
+  marks everything it creates (the exact folder names in `TEST_FOLDERS`, `WANT_MARKER`) so the *next* run reclaims
+  what a killed run left; writes stay in the suite's own scratch folder, never folder 1 (Uncategorized). A folder of
+  another name and an untagged want are the owner's and are never touched. So is an exact-name folder holding a
+  release the suite never adds there, and finding one stops the sweep before its first deletion (a skip locally, a
+  failure on GitHub Actions), as does a listed copy without an `instance_id`, which its delete needs. How the sweep,
+  the tagging and the one uncovered window work is documented in
   `tests/integration/conftest.py` and `tests/integration/test_wantlist.py`. `tests/test_integration_safety.py` runs
   those flows against mocks to prove nothing else is deleted
 - To stub `eventually()`, patch the `time` name in `tests/integration/conftest.py`, as the autouse fixture in
