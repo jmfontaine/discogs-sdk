@@ -123,8 +123,13 @@ How to run the tests is in [CONTRIBUTING.md](CONTRIBUTING.md#testing). The invar
   entry that is no longer needed
 - `tests/test_examples_behavior.py` runs `examples/collection.py`, `marketplace.py`, `database.py` and
   `advanced.py` as scripts under a strict respx router and pins every request they send as
-  `(method, path, body)`. Changing a request in one of them, or adding or dropping one, means updating
-  its routes and expected sequence there
+  `(method, path, body)`, once with only a token set, where they must send nothing but reads, and once with
+  `DISCOGS_EXAMPLE_WRITES=1`. Changing a request in one of them, or adding or dropping one, means updating
+  its routes and expected sequence there. A write in an example runs only under `WRITES` (that variable set to
+  `1`), prints what it changes before it runs, and removes whatever it creates that can be removed, from a
+  `finally` when other steps run in between. The tests enforce that a run without the variable sends only reads
+  and that a failed edit still sends its cleanup. They discard what an example prints to standard output, so only
+  review checks that each write states its change first
 - `tests/test_doc_examples.py` runs every ` ```python ` block in README.md and `docs/**/*.md`, in order, one
   namespace per document (pre-seeded with `client = Discogs(token="test")`), under a strict respx router with
   home and the working directory in a temporary directory. `DOC_ROUTES` there lists the routes each document's

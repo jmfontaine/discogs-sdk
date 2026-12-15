@@ -49,14 +49,26 @@ for want in user.wantlist.list():
 ```python
 # Listings
 listing = client.marketplace.listings.get(123456789)
-# The response identifies the new listing; it is not a full Listing.
+# A draft is not put up for sale. The response identifies the new listing;
+# it is not a full Listing.
 created = client.marketplace.listings.create(
     release_id=352665,
     condition="Very Good Plus (VG+)",
     price=25.00,
+    status="Draft",
 )
-client.marketplace.listings.update(created.listing_id, price=22.50)
-client.marketplace.listings.delete(created.listing_id)
+try:
+    # The API reference requires release_id, condition, price and status on an
+    # edit, and status defaults to "For Sale": pass status="Draft" to keep it.
+    client.marketplace.listings.update(
+        created.listing_id,
+        release_id=352665,
+        condition="Very Good Plus (VG+)",
+        price=22.50,
+        status="Draft",
+    )
+finally:
+    client.marketplace.listings.delete(created.listing_id)  # even if the edit failed
 
 # Orders
 for order in client.marketplace.orders.list(status="Payment Received"):

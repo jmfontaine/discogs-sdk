@@ -8,9 +8,21 @@ Covers:
   - User inventory browsing
 
 Writes and orders need a personal token or OAuth.
+
+By default this example only reads. Set DISCOGS_EXAMPLE_WRITES=1 to also run
+the writes, which change the account the token belongs to: each one says what
+it changes before it runs. The listing is created as a draft, not put up for
+sale, and is deleted afterwards; order updates and messages reach the buyer and
+cannot be undone.
 """
 
+import os
+
 from discogs_sdk import Discogs
+
+# The writes below run only when DISCOGS_EXAMPLE_WRITES is "1".
+WRITES = os.environ.get("DISCOGS_EXAMPLE_WRITES") == "1"
+WRITES_OFF = "Skipping {}: set DISCOGS_EXAMPLE_WRITES=1 to enable the writes."
 
 # Reads DISCOGS_TOKEN, or DISCOGS_CONSUMER_KEY, DISCOGS_CONSUMER_SECRET,
 # DISCOGS_ACCESS_TOKEN and DISCOGS_ACCESS_TOKEN_SECRET, from the environment.
@@ -27,25 +39,37 @@ if listing.release and listing.price:
         f"${listing.price.value} {listing.price.currency}"
     )
 
-# Create a new listing.  The response identifies the new listing only; it is
-# not a full Listing.
-new_listing = client.marketplace.listings.create(
-    release_id=352665,
-    condition="Very Good Plus (VG+)",
-    price=25.00,
-    status="For Sale",
-)
-print(f"Created listing #{new_listing.listing_id}")
-
-# Update a listing.
-client.marketplace.listings.update(
-    new_listing.listing_id,
-    price=22.50,
-    condition="Near Mint (NM or M-)",
-)
-
-# Delete a listing.
-client.marketplace.listings.delete(new_listing.listing_id)
+if WRITES:
+    print(
+        "Writing: creating a draft listing of The Downward Spiral, editing it, "
+        "then deleting it."
+    )
+    # Create a new listing as a draft, so it is not put up for sale.  The
+    # response identifies the new listing only; it is not a full Listing.
+    new_listing = client.marketplace.listings.create(
+        release_id=352665,
+        condition="Very Good Plus (VG+)",
+        price=25.00,
+        status="Draft",
+    )
+    try:
+        print(f"Created draft listing #{new_listing.listing_id}")
+        # Update a listing.  The API reference requires release_id, condition,
+        # price and status on an edit, and status defaults to "For Sale": pass
+        # all four, with status="Draft" to keep the listing a draft.
+        client.marketplace.listings.update(
+            new_listing.listing_id,
+            release_id=352665,
+            condition="Near Mint (NM or M-)",
+            price=22.50,
+            status="Draft",
+        )
+    finally:
+        # Delete a listing.  Runs even if the edit failed; if the delete itself
+        # fails, find the draft in your inventory by the listing id above.
+        client.marketplace.listings.delete(new_listing.listing_id)
+else:
+    print(WRITES_OFF.format("creating, editing and deleting a draft listing"))
 
 
 # ━━ Orders ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -65,17 +89,24 @@ for order in client.marketplace.orders.list(
 ):
     print(f"  Order {order.id}: {order.status}")
 
-# Update order status.  The new status must appear in the order's
-# next_status list.
-updated = client.marketplace.orders.update("12345-1", status="Shipped")
-print(f"Order now: {updated.status}")
+if WRITES:
+    print(
+        "Writing: marking order 12345-1 Shipped and invoicing 5.00 shipping on "
+        "order 12345-2.  Both reach the buyer and cannot be undone."
+    )
+    # Update order status.  The new status must appear in the order's
+    # next_status list.
+    updated = client.marketplace.orders.update("12345-1", status="Shipped")
+    print(f"Order now: {updated.status}")
 
-# Changing the shipping amount is a separate request: it invoices the buyer
-# and moves the order to "Invoice Sent" by itself, which is why Discogs
-# rejects setting shipping and status together.  It is only allowed while the
-# order is not cancelled, Payment Received or Shipped.
-invoiced = client.marketplace.orders.update("12345-2", shipping=5.00)
-print(f"Order now: {invoiced.status}")  # Invoice Sent
+    # Changing the shipping amount is a separate request: it invoices the buyer
+    # and moves the order to "Invoice Sent" by itself, which is why Discogs
+    # rejects setting shipping and status together.  It is only allowed while
+    # the order is not cancelled, Payment Received or Shipped.
+    invoiced = client.marketplace.orders.update("12345-2", shipping=5.00)
+    print(f"Order now: {invoiced.status}")  # Invoice Sent
+else:
+    print(WRITES_OFF.format("the order updates"))
 
 
 # ━━ Order messages ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -86,11 +117,18 @@ print(f"Order now: {invoiced.status}")  # Invoice Sent
 for msg in client.marketplace.orders.get("12345-1").messages.list():
     print(f"  [{msg.timestamp}] {msg.message}")
 
-# Send a message (optionally with a status change).
-client.marketplace.orders.get("12345-1").messages.create(
-    message="Your order has shipped! Tracking: 1Z999AA10123456784",
-    status="Shipped",
-)
+if WRITES:
+    print(
+        "Writing: messaging the buyer of order 12345-1 and marking it Shipped.  "
+        "The message cannot be taken back."
+    )
+    # Send a message (optionally with a status change).
+    client.marketplace.orders.get("12345-1").messages.create(
+        message="Your order has shipped! Tracking: 1Z999AA10123456784",
+        status="Shipped",
+    )
+else:
+    print(WRITES_OFF.format("messaging the buyer"))
 
 
 # ━━ Fees ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

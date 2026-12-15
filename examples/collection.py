@@ -10,9 +10,19 @@ Covers:
   - Wantlist CRUD
 
 All operations need a personal token or OAuth and target a specific user.
+
+By default this example only reads. Set DISCOGS_EXAMPLE_WRITES=1 to also run
+the writes, which change the collection and wantlist of that user: each one
+says what it changes before it runs, and removes what it added.
 """
 
+import os
+
 from discogs_sdk import Discogs
+
+# The writes below run only when DISCOGS_EXAMPLE_WRITES is "1".
+WRITES = os.environ.get("DISCOGS_EXAMPLE_WRITES") == "1"
+WRITES_OFF = "Skipping {}: set DISCOGS_EXAMPLE_WRITES=1 to enable the writes."
 
 # Reads DISCOGS_TOKEN, or DISCOGS_CONSUMER_KEY, DISCOGS_CONSUMER_SECRET,
 # DISCOGS_ACCESS_TOKEN and DISCOGS_ACCESS_TOKEN_SECRET, from the environment.
@@ -36,15 +46,19 @@ for folder in folders:
 folder = user.collection.folders.get(1)
 print(f"Folder: {folder.name}")
 
-# Create a new folder.
-new_folder = user.collection.folders.create(name="Industrial")
-print(f"Created folder #{new_folder.id}: {new_folder.name}")
-
-# Rename a folder.
-user.collection.folders.update(new_folder.id, name="Industrial / EBM")
-
-# Delete a folder (must be empty).
-user.collection.folders.delete(new_folder.id)
+if WRITES:
+    print("Writing: creating the folder 'Industrial', renaming it, then deleting it.")
+    # Create a new folder.
+    new_folder = user.collection.folders.create(name="Industrial")
+    try:
+        print(f"Created folder #{new_folder.id}: {new_folder.name}")
+        # Rename a folder.
+        user.collection.folders.update(new_folder.id, name="Industrial / EBM")
+    finally:
+        # Delete a folder (must be empty), even if the rename failed.
+        user.collection.folders.delete(new_folder.id)
+else:
+    print(WRITES_OFF.format("the folder writes"))
 
 
 # ━━ Browsing folder contents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -62,51 +76,58 @@ for item in user.collection.folders.get(0).releases.list(
         print(f"  {info.title} by {artists} (rating: {item.rating})")
 
 
-# ━━ Adding releases ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# ━━ Custom fields ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-# Add a release to a folder.  Folder 1 = "Uncategorized".
-# The response identifies the copy you just created.  Keep it: the same
-# release can sit in your collection several times, and this instance id
-# is the only way to tell your new copy from the ones already there.
-created = user.collection.folders.get(1).releases.create(release_id=352665)
-instance_id = created.instance_id
-print(f"Added instance #{instance_id} ({created.resource_url})")
+# List custom fields defined for this collection.
+fields = user.collection.fields.list()
+for field in fields:
+    print(f"  [{field.id}] {field.name} ({field.type})")
 
 
-# ━━ Instance management ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# ━━ Adding releases and managing instances ━━━━━━━━━━━━━━━━━━━━━━━
 # Each copy of a release in your collection is an "instance".
 # Deep chaining: folder -> release -> instance.
-#
-# Everything below edits the copy created above, so cleanup runs in a
-# `finally`: a failed edit must still not leave the example's copy behind.
-try:
-    # Get a reference to that instance.  This is a lightweight ref object —
-    # no HTTP calls yet.
-    instance_ref = (
-        user.collection.folders.get(1)  # folder (no HTTP)
-        .releases.get(352665)  # release ref (no HTTP)
-        .instances.get(instance_id)  # instance ref (no HTTP)
+
+if WRITES:
+    print(
+        "Writing: adding a copy of The Downward Spiral to folder 1, rating it, "
+        "setting custom field 1 on it, then removing that copy."
     )
+    # Add a release to a folder.  Folder 1 = "Uncategorized".
+    # The response identifies the copy you just created.  Keep it: the same
+    # release can sit in your collection several times, and this instance id
+    # is the only way to tell your new copy from the ones already there.
+    created = user.collection.folders.get(1).releases.create(release_id=352665)
+    instance_id = created.instance_id
 
-    # Update instance fields (e.g. rating).
-    user.collection.folders.get(1).releases.get(352665).instances.update(
-        instance_id,
-        rating=5,
-    )
+    # Everything below edits the copy created above, so cleanup runs in a
+    # `finally`: a failed edit must still not leave the example's copy behind.
+    try:
+        print(f"Added instance #{instance_id} ({created.resource_url})")
+        # Get a reference to that instance.  This is a lightweight ref object —
+        # no HTTP calls yet.
+        instance_ref = (
+            user.collection.folders.get(1)  # folder (no HTTP)
+            .releases.get(352665)  # release ref (no HTTP)
+            .instances.get(instance_id)  # instance ref (no HTTP)
+        )
 
-    # ━━ Custom fields ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        # Update instance fields (e.g. rating).
+        user.collection.folders.get(1).releases.get(352665).instances.update(
+            instance_id,
+            rating=5,
+        )
 
-    # List custom fields defined for this collection.
-    fields = user.collection.fields.list()
-    for field in fields:
-        print(f"  [{field.id}] {field.name} ({field.type})")
-
-    # Update a custom field value on that instance.
-    # Navigate: folder -> release -> instance -> fields -> update
-    instance_ref.fields.update(field_id=1, value="Signed copy")
-finally:
-    # Remove only the copy this example created.
-    user.collection.folders.get(1).releases.get(352665).instances.delete(instance_id)
+        # Update a custom field value on that instance.
+        # Navigate: folder -> release -> instance -> fields -> update
+        instance_ref.fields.update(field_id=1, value="Signed copy")
+    finally:
+        # Remove only the copy this example created.
+        user.collection.folders.get(1).releases.get(352665).instances.delete(
+            instance_id
+        )
+else:
+    print(WRITES_OFF.format("adding and editing a collection copy"))
 
 
 # ━━ Collection value ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -135,14 +156,20 @@ for want in user.wantlist.list():
 
 # Everything below edits and then removes the want, so it runs only when this
 # example adds it: an existing want keeps its notes and rating.
-if 352665 in wanted:
+if not WRITES:
+    print(WRITES_OFF.format("the wantlist writes"))
+elif 352665 in wanted:
     print("The Downward Spiral is already wanted; leaving that want as it is.")
 else:
+    print(
+        "Writing: adding The Downward Spiral to the wantlist, setting its notes "
+        "and rating, then removing it."
+    )
     # Add to wantlist. The endpoint takes the release id and nothing else:
     # Discogs discards notes and ratings sent here.
     want = user.wantlist.create(release_id=352665)
-    print(f"Added want #{want.id}")
     try:
+        print(f"Added want #{want.id}")
         # Notes and rating are set by the update call.
         user.wantlist.update(352665, notes="Looking for original US pressing", rating=4)
     finally:
