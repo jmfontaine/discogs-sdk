@@ -48,6 +48,10 @@ OFFLOAD = (
     "on the calling thread; each tree pins its own placement, and only the async "
     "client can stall other tasks"
 )
+CANCELLED_CLEAR = (
+    "only an async call can be cancelled while its post-write cache clear waits for "
+    "a worker thread; the sync client runs the clear on the calling thread"
+)
 GENERATED_SURFACE = "checks the generated sync code itself, which has no async twin"
 MODEL_ONLY = (
     "exercises a Pydantic model shared by both clients, not generated code, so one "
@@ -206,6 +210,16 @@ ALLOWED: list[tuple[str, str, str, str, tuple[str, ...]]] = [
         "test_cache_offload.py",
         "TestUploadFileRead",
         ("test_file_is_read_on_a_worker_thread",),
+    ),
+    (
+        CANCELLED_CLEAR,
+        "async",
+        "test_cache_offload.py",
+        "TestCancelledWriter",
+        (
+            "test_clear_finishes_before_the_cancellation",
+            "test_failed_clear_is_logged_and_the_cancellation_raised",
+        ),
     ),
     (
         OFFLOAD,
