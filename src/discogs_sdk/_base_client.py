@@ -624,7 +624,26 @@ class BaseClient:
         credentials select OAuth; explicit consumer credentials select consumer auth
         without borrowing environment access tokens; otherwise the environment
         resolves the mode.
+
+        An explicit empty string is rejected before any of that: it is a caller
+        mistake (an unset setting), not a request to fall back to the environment.
+        An empty environment variable still counts as unset.
         """
+        explicit = {
+            "access_token": access_token,
+            "access_token_secret": access_token_secret,
+            "consumer_key": consumer_key,
+            "consumer_secret": consumer_secret,
+            "token": token,
+        }
+        empty = [name for name, value in explicit.items() if value == ""]
+        if empty:
+            raise ValueError(
+                f"Empty {'credential' if len(empty) == 1 else 'credentials'} "
+                f"passed: {', '.join(empty)}. Pass a non-empty value, or omit "
+                "the argument to use the normal credential precedence."
+            )
+
         env = os.environ.get
         self._token: str | None = None
         self._consumer_key: str | None = None
