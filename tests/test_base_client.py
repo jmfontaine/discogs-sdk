@@ -18,6 +18,7 @@ from discogs_sdk._base_client import (
     BaseClient,
     build_oauth_header,
     maybe_raise,
+    path_segment,
     raise_for_response,
 )
 from discogs_sdk._events import RateLimit, RequestEvent
@@ -29,6 +30,19 @@ from discogs_sdk._exceptions import (
     RateLimitError,
     ValidationError,
 )
+
+
+class TestPathSegment:
+    @pytest.mark.parametrize("value", ["", ".", ".."])
+    def test_unsendable_segment_is_rejected(self, value):
+        with pytest.raises(ValueError, match="path segment"):
+            path_segment(value)
+
+    @pytest.mark.parametrize(
+        ("value", "expected"), [("a/b", "a%2Fb"), ("...", "..."), (0, "0")]
+    )
+    def test_other_values_are_encoded(self, value, expected):
+        assert path_segment(value) == expected
 
 
 class TestBuildUrl:

@@ -259,7 +259,7 @@ class FeeProxy(LazyResource[Fee], FeeFields):
 class MarketplaceFee(SyncAPIResource):
     def get(self, *, price: float, currency: CurrencyCode | None = None) -> FeeProxy:
         path = f"/marketplace/fee/{path_segment(price)}"
-        if currency:
+        if currency is not None:
             path = f"{path}/{path_segment(currency)}"
         return FeeProxy(self._client, path, Fee)
 

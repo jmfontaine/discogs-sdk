@@ -267,8 +267,10 @@ class TestUsernamePathEncoding:
         assert path == b"/users/" + ENCODED + suffix
         assert b"%25" not in path
 
-    @pytest.mark.parametrize("username", [".", ".."])
-    def test_dot_segment_username_is_rejected(self, client, respx_mock, username):
+    @pytest.mark.parametrize("username", ["", ".", ".."])
+    def test_empty_or_dot_segment_username_is_rejected(
+        self, client, respx_mock, username
+    ):
         with pytest.raises(ValueError, match="path segment"):
             client.users.get(username)
         assert respx_mock.calls.call_count == 0
