@@ -56,10 +56,10 @@ def releases_added_since(
     looked up and returned once.
 
     Cost: one search request per page scanned, plus one lookup per release in
-    the window, plus one for the release that ends the scan (none when the
-    results run out first); a skipped release costs a lookup too. Cache hits
-    cost nothing, so a repeat run within the cache TTL is free; retries cost
-    one send each. ``per_page`` (up to 100) lowers the number of pages.
+    the window, plus one for the first release before the cutoff, if any; a
+    skipped release costs a lookup too. Cache hits cost nothing, so a repeat
+    run within the cache TTL is free; retries cost one send each. ``per_page``
+    (up to 100) lowers the number of pages.
 
     Args:
         client: The client to send the requests with. Its cache, retry policy
