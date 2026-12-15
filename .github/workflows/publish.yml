@@ -20,14 +20,20 @@ jobs:
           # Full history and every branch, so origin/main is there to test
           # ancestry against.
           fetch-depth: 0
-      - name: Check the tag matches the version and is on main
+      - name: Check the tag names a release version on main
         # A tag pushed by hand would otherwise publish whatever version its
-        # commit carries, from any branch. GITHUB_REF_NAME is read from the
-        # environment, never expanded into the script.
+        # commit carries, from any branch, development and pre-release versions
+        # included. The version pattern is the one `just release` enforces.
+        # GITHUB_REF_NAME is read from the environment, never expanded into the
+        # script.
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match project.version $version in pyproject.toml"
+            exit 1
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::project.version $version in pyproject.toml is not a release version (X.Y.Z)"
             exit 1
           fi
           if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
