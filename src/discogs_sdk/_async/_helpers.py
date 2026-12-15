@@ -38,9 +38,10 @@ async def releases_added_since(
     ``sort_order="desc"``, newest-added first, one page at a time through
     ``fetch()``. It looks up each result in order with ``client.releases.get()``
     to read its ``date_added``, keeps the releases added at or after *since*,
-    and stops at the first one added before it. Every returned release
-    therefore has a verified ``date_added``, and nothing added before *since* is
-    returned.
+    and stops at the first one added before it, or when the search offers no
+    next page. A page without results does not end the scan while the search
+    offers a next page. Every returned release therefore has a verified
+    ``date_added``, and nothing added before *since* is returned.
 
     Completeness rests on an assumption: the search sorts by the same
     ``date_added`` that a release lookup returns, and the order holds across
@@ -53,10 +54,10 @@ async def releases_added_since(
     looked up and returned once.
 
     Cost: one search request per page scanned, plus one lookup per release in
-    the window, plus one for the release that ends the scan (none when the
-    results run out first); a skipped release costs a lookup too. Cache hits
-    cost nothing, so a repeat run within the cache TTL is free; retries cost
-    one send each. ``per_page`` (up to 100) lowers the number of pages.
+    the window, plus one for the first release before the cutoff, if any; a
+    skipped release costs a lookup too. Cache hits cost nothing, so a repeat
+    run within the cache TTL is free; retries cost one send each. ``per_page``
+    (up to 100) lowers the number of pages.
 
     Args:
         client: The client to send the requests with. Its cache, retry policy
@@ -141,7 +142,8 @@ async def releases_added_since(
                 if added < cutoff:
                     return ReleasesAddedSince(found, complete=True)
                 found.append(release)
-            if not result.items or not result.urls.get("next"):
+            # An empty page does not end the scan while a next page is offered.
+            if not result.urls.get("next"):
                 return ReleasesAddedSince(found, complete=True)
             page += 1
 

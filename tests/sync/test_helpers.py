@@ -171,6 +171,18 @@ class TestScan:
         assert result.complete is True
         assert _sends(events) == 1
 
+    def test_an_empty_page_with_a_next_page_does_not_end_the_scan(
+        self, no_retry_client, respx_mock, events
+    ):
+        api = _Discogs(respx_mock, [[], [(1, _added(1)), (2, _added(-1))]])
+
+        result = releases_added_since(no_retry_client, CUTOFF)
+
+        assert [r.id for r in result.releases] == [1]
+        assert result.complete is True
+        assert api.search.call_count == 2
+        assert _sends(events) == 2 + 2
+
 
 class TestCap:
     def test_a_cap_reached_mid_window_returns_what_was_found(
@@ -184,6 +196,22 @@ class TestCap:
         assert result.complete is False
         assert _sends(events) == 4
         assert api.search.call_count == 1
+
+    def test_a_cap_reached_on_an_empty_page_skips_the_next_page(self, events):
+        # The release on page 2 is never looked up, so its route goes uncalled.
+        with mock_router(assert_all_called=False) as router:
+            api = _Discogs(router, [[], [(1, _added(1))]])
+            client = Discogs(
+                token="test-token", max_retries=0, on_request=events.append
+            )
+
+            result = releases_added_since(client, CUTOFF, max_requests=1)
+
+        assert result.releases == []
+        assert result.complete is False
+        assert _sends(events) == 1
+        assert api.search.call_count == 1
+        assert api.lookup.call_count == 0
 
     def test_retries_count_and_may_overshoot_by_max_retries(self, respx_mock, events):
         client = Discogs(token="test-token", max_retries=3, on_request=events.append)

@@ -175,13 +175,14 @@ with Discogs() as client:
 
 - **Completeness assumes the sort holds.** The helper searches with `sort="date_added"` and `sort_order="desc"`,
   newest-added first, and looks up each result to read its `date_added`, stopping at the first release added before
-  the date. Every release it returns has a verified date. It assumes that the search sorts by the same `date_added`
+  the date or when the search offers no next page; a page without results does not end the scan while a next page is
+  offered. Every release it returns has a verified date. It assumes that the search sorts by the same `date_added`
   that a release lookup returns, and that the order holds across pages: a newer release that Discogs sorts after an
   older one is never seen. A `date_added` newer than the one before it shows the sort is not holding and raises
   `DiscogsError`.
-- **Cost.** One search request per page scanned, plus one lookup per release in the window, plus one for the release
-  that ends the scan (none when the results run out first). A release without a `date_added` is skipped and costs a
-  lookup too. Cache hits cost nothing, and each retry is one more send.
+- **Cost.** One search request per page scanned, plus one lookup per release in the window, plus one for the first
+  release before the cutoff, if any. A release without a `date_added` is skipped and costs a lookup too. Cache hits
+  cost nothing, and each retry is one more send.
 - **No cap by default.** `max_requests=N` bounds the HTTP sends, retries included. Once the sends reach it the helper
   returns what it found with `complete=False`; a request already started may still retry, so the total can exceed `N`
   by up to `client.max_retries`.
