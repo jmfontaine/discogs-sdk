@@ -7,6 +7,7 @@ import httpx2
 from pydantic import BaseModel
 
 from discogs_sdk._base_client import expect_json, malformed_body
+from discogs_sdk._exceptions import DiscogsError
 from discogs_sdk._page_result import PageResult
 
 if TYPE_CHECKING:
@@ -16,6 +17,18 @@ T = TypeVar("T", bound=BaseModel)
 
 # The documented pagination counts: page number, page size, items, pages.
 _COUNTS = ("page", "per_page", "items", "pages")
+
+
+def _page_key(value: object) -> str | None:
+    """*value*, a ``page`` parameter, as the key a fetched page is recorded under.
+
+    Decimal digits compare by value, so ``01`` and ``1`` are the same page.
+    """
+    if value is None:
+        return None
+    text = str(value)
+    # Stripped rather than converted: int() refuses digit strings over 4300 long.
+    return (text.lstrip("0") or "0") if text.isascii() and text.isdigit() else text
 
 
 class AsyncPage(Generic[T]):
@@ -44,6 +57,10 @@ class AsyncPage(Generic[T]):
     ``pagination.urls`` that is neither a string nor null. An absent
     ``pagination`` means no next page, an absent or null count or link means
     none, and an absent items key, at any depth, is an empty page.
+
+    A ``next`` link that leads back to a page this iterator already fetched,
+    by its URL or by its ``page`` number, raises ``DiscogsError`` before any
+    request, and again on every later call.
 
     A page is a single-pass iterator for one consumer. Several tasks or threads
     iterating it race on its position and can fetch and yield a page twice, and
@@ -88,22 +105,48 @@ class AsyncPage(Generic[T]):
         self._total_items: int | None = None
         self._total_pages: int | None = None
 
+        # The URL sent and the page number of every page iteration has fetched,
+        # so a next link back to one of them raises instead of looping. The first
+        # page's URL is built from parameters, never taken from a link, so a link
+        # back to it may differ in its other parameters: the number catches it.
+        self._fetched_urls: set[str] = set()
+        self._fetched_pages: set[str] = set()
+
     async def _fetch_page(self) -> None:
         params: Mapping[str, Any] | None
+        page_number: str | None
         if self._next_url:
             url = self._client._resolve_next_url(self._next_url)
+            link = httpx2.URL(url)
+            page_number = _page_key(link.params.get("page"))
             params = None
             if self._client._http_client.params:
                 # httpx2 replaces a URL's query with an injected client's default
                 # parameters, so the link's query goes in as parameters for it to
                 # merge into them, the link winning on a shared name. That
                 # re-encodes the query, so a link is otherwise sent as it is.
-                link = httpx2.URL(url)
                 url = str(link.copy_with(query=None))
                 params = link.params
         else:
             url = self._client._build_url(self._path)
             params = self._params
+        # Exactly the URL the request goes to, the client's defaults included.
+        sent = self._client._http_client.build_request("GET", url, params=params).url
+        requested = str(sent)
+        if not self._next_url:
+            # The listing's own page parameter, as sent: a value such as ["1"]
+            # goes out as page=1.
+            page_number = _page_key(sent.params.get("page"))
+        if self._next_url and (
+            requested in self._fetched_urls or page_number in self._fetched_pages
+        ):
+            # Before the request: following the link would yield that page's
+            # items again, and an empty page linking to itself would never end.
+            which = "" if page_number is None else f" (page {page_number})"
+            raise DiscogsError(
+                f"GET {self._path}: the next link leads back to a page this "
+                f"iterator already fetched{which}, so pagination would never end"
+            )
         # The whole page, envelope and items, is parsed inside _send, so a page
         # that fails is neither cached nor served from the cache.
         pagination, urls, items = await self._client._send(
@@ -123,6 +166,9 @@ class AsyncPage(Generic[T]):
         self._items = items
         self._index = 0
         self._first_page_fetched = True
+        self._fetched_urls.add(requested)
+        if page_number is not None:
+            self._fetched_pages.add(page_number)
 
     def _parse_page(
         self, data: Any
