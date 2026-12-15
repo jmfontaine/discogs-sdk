@@ -9,8 +9,9 @@ Run manually when you need to confirm OAuth works end-to-end:
 Requires DISCOGS_CONSUMER_KEY and DISCOGS_CONSUMER_SECRET in the environment
 (or in .env via direnv).
 
-On success, prints the access token and secret so you can store them for
-automated integration tests (DISCOGS_ACCESS_TOKEN, DISCOGS_ACCESS_TOKEN_SECRET).
+On success, prints the access token and secret once, in the .env lines to
+store for automated integration tests (DISCOGS_ACCESS_TOKEN,
+DISCOGS_ACCESS_TOKEN_SECRET). It never prints the consumer secret.
 """
 
 from __future__ import annotations
@@ -42,8 +43,7 @@ def main() -> None:
     assert request_token.oauth_token, "Request token is empty"
     assert request_token.oauth_token_secret, "Request token secret is empty"
     assert request_token.authorize_url.startswith("https://"), "Invalid authorize URL"
-    print(f"  Token:     {request_token.oauth_token}")
-    print(f"  Authorize: {request_token.authorize_url}")
+    print("  Received.")
     print()
 
     # ── Step 2: User authorization ───────────────────────────────────
@@ -70,8 +70,7 @@ def main() -> None:
 
     assert access.oauth_token, "Access token is empty"
     assert access.oauth_token_secret, "Access token secret is empty"
-    print(f"  Access token:  {access.oauth_token}")
-    print(f"  Token secret:  {access.oauth_token_secret}")
+    print("  Received.")
     print()
 
     # ── Step 5: Verify authenticated request ─────────────────────────
@@ -91,9 +90,9 @@ def main() -> None:
     # ── Done ─────────────────────────────────────────────────────────
     print("OAuth flow verified successfully.")
     print()
-    print("To use these tokens for integration tests, add to .env:")
+    print("To use these tokens for integration tests, add to .env,")
+    print("next to DISCOGS_CONSUMER_SECRET:")
     print(f"  DISCOGS_CONSUMER_KEY={consumer_key}")
-    print(f"  DISCOGS_CONSUMER_SECRET={consumer_secret}")
     print(f"  DISCOGS_ACCESS_TOKEN={access.oauth_token}")
     print(f"  DISCOGS_ACCESS_TOKEN_SECRET={access.oauth_token_secret}")
 
