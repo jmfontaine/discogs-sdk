@@ -17,6 +17,10 @@ the `max_requests` of `releases_added_since()`, counts. Any final response outsi
 `304 Not Modified` included, raises `DiscogsAPIError` with that status, so a redirected request raises with the
 redirect status instead of requesting its target.
 
+Your client's default query parameters (`params=`) are added to every request. A parameter of the same name that the
+SDK sends, or that a pagination `next` link carries, wins over the default, so each later page keeps its own page
+number and filters.
+
 When the SDK has no credentials of its own, your client's authentication is preserved and its responses are never
 cached, even with `cache=True`, because the SDK cannot tell whose account they belong to. Inside `cache_only()` every
 request from such a client therefore raises `CacheMissError`.

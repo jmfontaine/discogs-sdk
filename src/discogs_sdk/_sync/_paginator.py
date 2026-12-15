@@ -3,9 +3,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
+import httpx2
 from pydantic import BaseModel
 
 from discogs_sdk._base_client import expect_json, malformed_body
@@ -86,9 +87,18 @@ class SyncPage(Generic[T]):
         self._total_pages: int | None = None
 
     def _fetch_page(self) -> None:
+        params: Mapping[str, Any] | None
         if self._next_url:
             url = self._client._resolve_next_url(self._next_url)
             params = None
+            if self._client._http_client.params:
+                # httpx2 replaces a URL's query with an injected client's default
+                # parameters, so the link's query goes in as parameters for it to
+                # merge into them, the link winning on a shared name. That
+                # re-encodes the query, so a link is otherwise sent as it is.
+                link = httpx2.URL(url)
+                url = str(link.copy_with(query=None))
+                params = link.params
         else:
             url = self._client._build_url(self._path)
             params = self._params
