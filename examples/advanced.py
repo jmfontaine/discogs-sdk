@@ -18,9 +18,19 @@ the writes, which change the account the token belongs to: requesting an
 inventory export, uploading inventory changes (which put listings up for sale
 at once) and editing the profile. Each one says what it changes before it runs;
 none of them can be undone by the example.
+
+The export is downloaded only once a status read reports it finished. The
+example reads the status at most 12 times, 10 seconds apart. Once the export
+has finished, it saves the CSV to a new file in the working directory,
+inventory-export-<id>.csv; if that file already exists, it skips the download
+rather than replace the file. If the export has not finished by the last read,
+the example prints the export id to stderr and stops there, with exit status 0,
+before the uploads and the profile edit.
 """
 
 import os
+import sys
+import time
 from pathlib import Path
 
 import httpx2
@@ -261,20 +271,48 @@ for export in client.exports.list():
     print(f"  Export #{export.id}: {export.status} ({export.created_at})")
 
 if WRITES:
-    print("Writing: requesting a new export of your inventory.")
+    print(
+        "Writing: requesting a new export of your inventory, then saving it to a "
+        "new file in the working directory once it finishes."
+    )
     # Request a new inventory export. The call returns the new job's id.
     export_id = client.exports.request()
 
-    # Get the export's status. Status reads always reach the API, even with
-    # caching on, but a resolved proxy keeps its data: poll with a new get()
-    # call each time.
-    export = client.exports.get(export_id)
-    print(f"Status: {export.status}")
+    # Wait for the export to finish: its status reads "success" once it has.
+    # Status reads always reach the API, even with caching on, but a resolved
+    # proxy keeps its data: poll with a new get() call each time.  Each poll
+    # costs a request, so give up after 12 polls 10 seconds apart.
+    finished = False
+    for poll in range(12):
+        if poll:
+            time.sleep(10)
+        export = client.exports.get(export_id)
+        print(f"Export #{export_id}: {export.status}")
+        if export.status == "success":
+            finished = True
+            break
 
-    # Download the CSV once the export has finished.
-    csv_bytes = client.exports.download(export_id)
-    with open("inventory.csv", "wb") as f:
-        f.write(csv_bytes)
+    if not finished:
+        print(
+            f"Export #{export_id} has not finished; download it later with "
+            f"client.exports.download({export_id}).",
+            file=sys.stderr,
+        )
+        client.close()
+        # Stop without an error status: no poll reported the export finished.
+        sys.exit(0)
+
+    # Download the CSV into a new file named for the export, never over an
+    # existing file.
+    csv_path = Path(f"inventory-export-{export_id}.csv")
+    if csv_path.exists():
+        print(f"{csv_path} already exists; leaving it as it is.")
+    else:
+        csv_bytes = client.exports.download(export_id)
+        # Mode "x" refuses to replace a file created since the check above.
+        with csv_path.open("xb") as f:
+            f.write(csv_bytes)
+        print(f"Saved export #{export_id} to {csv_path}")
 else:
     print(WRITES_OFF.format("requesting an inventory export"))
 

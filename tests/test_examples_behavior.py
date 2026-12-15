@@ -18,12 +18,14 @@ import email.policy
 import io
 import json
 import runpy
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import httpx2
 import pytest
+import respx
 from respx.router import MockRouter
 
 from discogs_sdk import AsyncDiscogs, Discogs, DiscogsAPIError
@@ -151,7 +153,8 @@ def run_example(monkeypatch) -> Callable[..., None]:
     """Run ``examples/<name>`` as a script with a fake token and silenced stdout.
 
     The writes stay off unless ``writes=True`` sets ``DISCOGS_EXAMPLE_WRITES=1``.
-    Every ``Discogs`` the script builds must be closed by the time it returns.
+    Every ``Discogs`` the script builds must be closed by the time it returns
+    or exits with ``SystemExit``.
     """
     monkeypatch.setenv("DISCOGS_TOKEN", "example-token")
     built: list[Discogs] = []
@@ -162,8 +165,15 @@ def run_example(monkeypatch) -> Callable[..., None]:
             monkeypatch.setenv(WRITES_ENV, "1")
         else:
             monkeypatch.delenv(WRITES_ENV, raising=False)
-        with contextlib.redirect_stdout(io.StringIO()):
-            runpy.run_path(str(EXAMPLES_DIR / name))
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                runpy.run_path(str(EXAMPLES_DIR / name))
+        except SystemExit:
+            _assert_closed(name)
+            raise
+        _assert_closed(name)
+
+    def _assert_closed(name: str) -> None:
         assert built, f"{name} built no Discogs client"
         left_open = [
             index
@@ -669,18 +679,41 @@ UPLOADS = [
 ]
 
 
-def _route_advanced_reads(router: MockRouter) -> None:
-    """Route every read of examples/advanced.py that runs whatever the opt-in."""
+def _route_advanced_reads_until_export(router: MockRouter) -> None:
+    """Route the reads of examples/advanced.py up to its exports listing."""
     router.get("/releases/999999999").respond(
         404, json={"message": "Release not found."}
     )
     router.get("/releases/352665").respond(200, json=make_release(id=352665))
     router.get("/artists/3857").respond(200, json=make_artist(id=3857))
-    # Earlier jobs, with ids of their own: the opted-in run must poll the job
-    # it just started, never one the list returned.
+    # An earlier job, with an id of its own: the opted-in run must poll the
+    # job it just started, never one the list returned.
     router.get("/inventory/export").respond(
         200, json=make_paginated_response("items", [make_export(id=8)])
     )
+
+
+def _route_export(router: MockRouter, statuses: list[str], *, download: bool) -> None:
+    """Route the export request; export 9's status reads answer *statuses* in turn.
+
+    Its download is routed only when *download* is true.
+    """
+    router.post("/inventory/export").respond(
+        200, headers={"Location": "https://api.discogs.com/inventory/export/9"}
+    )
+    router.get("/inventory/export/9").mock(
+        side_effect=[
+            respx.MockResponse(200, json=make_export(id=9, status=status))
+            for status in statuses
+        ]
+    )
+    if download:
+        router.get("/inventory/export/9/download").respond(200, content=EXPORT_CSV)
+
+
+def _route_advanced_reads(router: MockRouter) -> None:
+    """Route every read of examples/advanced.py that runs whatever the opt-in."""
+    _route_advanced_reads_until_export(router)
     router.get("/inventory/upload").respond(
         200, json=make_paginated_response("items", [make_upload(id=10)])
     )
@@ -758,57 +791,124 @@ class TestAdvancedExample:
             *ADVANCED_TAIL_READS,
         ]
 
-    def test_requests(self, respx_mock, run_example, monkeypatch, tmp_path: Path):
+    @pytest.mark.parametrize(
+        "statuses",
+        [["success"], ["processing", "pending", "success"]],
+        ids=["finished", "finishes_later"],
+    )
+    def test_requests(
+        self, respx_mock, run_example, monkeypatch, tmp_path: Path, statuses
+    ):
         _advanced_sandbox(monkeypatch, tmp_path)
-        _route_advanced_reads(respx_mock)
-        respx_mock.post("/inventory/export").respond(
-            200, headers={"Location": "https://api.discogs.com/inventory/export/9"}
-        )
-        respx_mock.get("/inventory/export/9").respond(
-            200, json=make_export(id=9, status="success")
-        )
-        respx_mock.get("/inventory/export/9/download").respond(
-            200, content=b"listing_id,release_id\n41578241,352665\n"
-        )
-        for kind, job_id in (("add", 11), ("change", 12), ("delete", 13)):
-            respx_mock.post(f"/inventory/upload/{kind}").respond(
-                200,
-                headers={
-                    "Location": f"https://api.discogs.com/inventory/upload/{job_id}"
-                },
-            )
-        respx_mock.get("/inventory/upload/11").respond(200, json=make_upload(id=11))
-        respx_mock.post("/users/your_username").respond(
-            200, json=make_user(username="your_username")
-        )
+        sleeps = _no_sleep(monkeypatch)
+        # A file from another run, under the name the example once wrote to.
+        (tmp_path / "inventory.csv").write_bytes(b"mine")
+        _route_advanced_writes(respx_mock, statuses, download=True)
 
         run_example("advanced.py", writes=True)
 
+        assert _sent(respx_mock) == _advanced_write_run(
+            [EXPORT_STATUS] * len(statuses) + [EXPORT_DOWNLOAD]
+        )
+        assert sleeps == [EXPORT_POLL_SECONDS] * (len(statuses) - 1)
+        assert (tmp_path / "inventory-export-9.csv").read_bytes() == EXPORT_CSV
+        assert (tmp_path / "inventory.csv").read_bytes() == b"mine"
+
+    def test_an_unfinished_export_is_not_downloaded(
+        self, respx_mock, run_example, monkeypatch, tmp_path: Path, capsys
+    ):
+        _advanced_sandbox(monkeypatch, tmp_path)
+        sleeps = _no_sleep(monkeypatch)
+        _route_advanced_reads_until_export(respx_mock)
+        _route_export(respx_mock, ["processing"] * EXPORT_POLLS, download=False)
+
+        with pytest.raises(SystemExit) as stopped:
+            run_example("advanced.py", writes=True)
+
+        assert stopped.value.code == 0
+        assert capsys.readouterr().err.startswith("Export #9 has not finished")
+
+        # A bounded number of fresh status reads, then the example stops:
+        # no download and none of the writes after it.
         assert _sent(respx_mock) == [
             *ADVANCED_HEAD_READS,
             ("GET", "/inventory/export", None),
             ("POST", "/inventory/export", None),
-            ("GET", "/inventory/export/9", None),
-            ("GET", "/inventory/export/9/download", None),
-            ("GET", "/inventory/upload", None),
-            *[
-                (
-                    "POST",
-                    f"/inventory/upload/{kind}",
-                    {"upload": (filename, "text/csv")},
-                )
-                for kind, filename in UPLOADS
-            ],
-            ("GET", "/inventory/upload/11", None),
-            *ADVANCED_LIST_READS,
-            (
-                "POST",
-                "/users/your_username",
-                {
-                    "name": "New Display Name",
-                    "location": "Brooklyn, NY",
-                    "curr_abbr": "USD",
-                },
-            ),
-            *ADVANCED_TAIL_READS,
+            *[EXPORT_STATUS] * EXPORT_POLLS,
         ]
+        assert sleeps == [EXPORT_POLL_SECONDS] * (EXPORT_POLLS - 1)
+        assert not (tmp_path / "inventory-export-9.csv").exists()
+
+    def test_an_existing_download_is_never_replaced(
+        self, respx_mock, run_example, monkeypatch, tmp_path: Path
+    ):
+        _advanced_sandbox(monkeypatch, tmp_path)
+        _no_sleep(monkeypatch)
+        (tmp_path / "inventory-export-9.csv").write_bytes(b"mine")
+        _route_advanced_writes(respx_mock, ["success"], download=False)
+
+        run_example("advanced.py", writes=True)
+
+        assert _sent(respx_mock) == _advanced_write_run([EXPORT_STATUS])
+        assert (tmp_path / "inventory-export-9.csv").read_bytes() == b"mine"
+
+
+EXPORT_POLLS = 12
+EXPORT_POLL_SECONDS = 10
+EXPORT_CSV = b"listing_id,release_id\n41578241,352665\n"
+EXPORT_STATUS: Sent = ("GET", "/inventory/export/9", None)
+EXPORT_DOWNLOAD: Sent = ("GET", "/inventory/export/9/download", None)
+
+
+def _no_sleep(monkeypatch) -> list[float]:
+    """Make ``time.sleep`` return at once; return the delays it was asked for."""
+    sleeps: list[float] = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    return sleeps
+
+
+def _route_advanced_writes(
+    router: MockRouter, statuses: list[str], *, download: bool
+) -> None:
+    """Route every read and write of examples/advanced.py, writes on.
+
+    *statuses* and *download* go to :func:`_route_export`.
+    """
+    _route_advanced_reads(router)
+    _route_export(router, statuses, download=download)
+    for kind, job_id in (("add", 11), ("change", 12), ("delete", 13)):
+        router.post(f"/inventory/upload/{kind}").respond(
+            200,
+            headers={"Location": f"https://api.discogs.com/inventory/upload/{job_id}"},
+        )
+    router.get("/inventory/upload/11").respond(200, json=make_upload(id=11))
+    router.post("/users/your_username").respond(
+        200, json=make_user(username="your_username")
+    )
+
+
+def _advanced_write_run(export_reads: list[Sent]) -> list[Sent]:
+    """What examples/advanced.py sends, writes on, with *export_reads* after the export request."""
+    return [
+        *ADVANCED_HEAD_READS,
+        ("GET", "/inventory/export", None),
+        ("POST", "/inventory/export", None),
+        *export_reads,
+        ("GET", "/inventory/upload", None),
+        *[
+            ("POST", f"/inventory/upload/{kind}", {"upload": (filename, "text/csv")})
+            for kind, filename in UPLOADS
+        ],
+        ("GET", "/inventory/upload/11", None),
+        *ADVANCED_LIST_READS,
+        (
+            "POST",
+            "/users/your_username",
+            {
+                "name": "New Display Name",
+                "location": "Brooklyn, NY",
+                "curr_abbr": "USD",
+            },
+        ),
+        *ADVANCED_TAIL_READS,
+    ]
