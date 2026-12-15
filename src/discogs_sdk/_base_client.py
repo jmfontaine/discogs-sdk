@@ -530,20 +530,34 @@ class BaseClient:
     def ratelimit(self) -> RateLimit | None:
         """Rate limit reported by the most recent live response, or ``None``.
 
-        Only network responses carrying all three ``X-Discogs-Ratelimit*`` headers
-        update it; cache hits and responses without the headers leave the last
-        known value in place. With concurrent requests it holds the value from
-        whichever response completed last, not necessarily the lowest
+        Every network response carrying all three ``X-Discogs-Ratelimit*``
+        headers updates it as it arrives, one that is then retried included;
+        cache hits and responses without the headers leave the last known value
+        in place. With concurrent requests it holds the value from whichever
+        response carrying the headers arrived last, not necessarily the lowest
         ``remaining``: a pacing hint, not a global count.
         """
         return self._ratelimit
 
+    def _record_ratelimit(self, response: httpx2.Response) -> RateLimit | None:
+        """Parse *response*'s rate limit and, when it has one, make it the latest.
+
+        Called once per network response, as it arrives, so a response that is
+        then retried still updates ``ratelimit``.
+        """
+        ratelimit = RateLimit.from_headers(response.headers)
+        if ratelimit is not None:
+            self._ratelimit = ratelimit
+        return ratelimit
+
     def _observe(self, event: RequestEvent) -> None:
-        """Record *event*'s rate limit, add its network sends to every count open
-        for this client in the current context, then hand it to the
-        ``on_request`` callback."""
-        if event.ratelimit is not None:
-            self._ratelimit = event.ratelimit
+        """Add *event*'s network sends to every count open for this client in the
+        current context, then hand it to the ``on_request`` callback.
+
+        It leaves ``ratelimit`` alone: ``_record_ratelimit()`` recorded each
+        response as it arrived, and recording the final one again here could
+        overwrite a newer value from a concurrent request.
+        """
         if event.source == "network":
             for client_id, count in _SEND_COUNTS.get():
                 if client_id == id(self):
