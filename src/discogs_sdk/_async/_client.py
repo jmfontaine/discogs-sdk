@@ -5,6 +5,8 @@ import time
 
 if True:  # ASYNC
     import asyncio
+    import contextvars
+    import functools
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -540,13 +542,36 @@ class AsyncDiscogs(BaseClient):
                     # goes, also under no_cache(), which skips reads and stores but
                     # must not leave stale entries behind. The write has already
                     # happened, so a failing clear is logged, never raised.
+                    if True:  # ASYNC
+                        cancelled: asyncio.CancelledError | None = None
                     try:
                         if True:  # ASYNC
-                            # Shielded: a task cancelled while the clear waits for a
-                            # worker must not skip it, since the write is done.
-                            await asyncio.shield(
-                                asyncio.to_thread(clear_fenced, self._cache)
+                            # The write is done, so its clear finishes before this
+                            # call ends, even when the task is cancelled while the
+                            # clear waits for a worker: left running, it could reach
+                            # a cache close() has closed. The cancellation is raised
+                            # once the clear is over. A future, not a task, so that
+                            # cancelling every task at loop shutdown skips no clear;
+                            # the copied context is what to_thread would pass.
+                            clear = asyncio.get_running_loop().run_in_executor(
+                                None,
+                                functools.partial(
+                                    contextvars.copy_context().run,
+                                    clear_fenced,
+                                    self._cache,
+                                ),
                             )
+                            while not clear.done():
+                                try:
+                                    await asyncio.wait((clear,))
+                                except asyncio.CancelledError as exc:
+                                    cancelled = exc
+                            try:
+                                clear.result()
+                            except asyncio.CancelledError as exc:
+                                # Raised by the backend, not delivered to this task:
+                                # a failed clear like any other.
+                                raise RuntimeError("the clear was cancelled") from exc
                         else:
                             clear_fenced(self._cache)
                     except Exception as exc:  # noqa: BLE001 - any ResponseCache
@@ -556,6 +581,9 @@ class AsyncDiscogs(BaseClient):
                             url,
                             exc,
                         )
+                    if True:  # ASYNC
+                        if cancelled is not None:
+                            raise cancelled
                 # Emitted before the error boundary so the event exists even when
                 # the call raises.
                 self._observe(
