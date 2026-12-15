@@ -533,6 +533,50 @@ class TestIncompleteCredentials:
         with pytest.raises(ValueError):
             BaseClient(consumer_key="ck")
 
+    @pytest.mark.parametrize(
+        ("credentials", "names"),
+        [
+            ({"token": ""}, "token"),
+            ({"consumer_key": ""}, "consumer_key"),
+            ({"consumer_secret": ""}, "consumer_secret"),
+            (
+                {"consumer_key": "", "consumer_secret": ""},
+                "consumer_key, consumer_secret",
+            ),
+            ({"access_token": ""}, "access_token"),
+            ({"access_token_secret": ""}, "access_token_secret"),
+            (
+                {"access_token": "", "access_token_secret": ""},
+                "access_token, access_token_secret",
+            ),
+            # An empty credential is rejected even beside a complete set.
+            ({"token": "", "consumer_key": "ck", "consumer_secret": "cs"}, "token"),
+            ({"token": "t", "access_token": ""}, "access_token"),
+        ],
+    )
+    def test_empty_explicit_credential_raises(self, monkeypatch, credentials, names):
+        monkeypatch.setenv("DISCOGS_TOKEN", "env-token")
+        monkeypatch.setenv("DISCOGS_CONSUMER_KEY", "env-ck")
+        monkeypatch.setenv("DISCOGS_CONSUMER_SECRET", "env-cs")
+        monkeypatch.setenv("DISCOGS_ACCESS_TOKEN", "env-at")
+        monkeypatch.setenv("DISCOGS_ACCESS_TOKEN_SECRET", "env-ats")
+        with pytest.raises(
+            ValueError, match=f"^Empty credentials? passed: {names}\\."
+        ) as exc:
+            BaseClient(**credentials)
+        assert "env-" not in str(exc.value)
+
+    def test_empty_environment_variable_counts_as_unset(self, monkeypatch):
+        monkeypatch.setenv("DISCOGS_TOKEN", "")
+        monkeypatch.setenv("DISCOGS_CONSUMER_KEY", "env-ck")
+        monkeypatch.setenv("DISCOGS_CONSUMER_SECRET", "env-cs")
+        assert BaseClient()._auth_mode == "consumer"
+
+    def test_empty_environment_half_is_reported_missing(self, monkeypatch):
+        monkeypatch.setenv("DISCOGS_CONSUMER_SECRET", "")
+        with pytest.raises(ValueError, match="consumer_secret is missing"):
+            BaseClient(consumer_key="ck")
+
 
 def _event(source: Literal["network", "cache", "miss"], attempts: int) -> RequestEvent:
     return RequestEvent(

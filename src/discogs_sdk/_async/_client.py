@@ -110,7 +110,8 @@ class AsyncDiscogs(BaseClient):
         request: an explicit *token* wins, then explicit OAuth access-token
         credentials, then explicit consumer credentials, then the ``DISCOGS_*``
         environment variables. An explicitly selected but incomplete credential
-        set raises ``ValueError`` rather than falling back to another identity.
+        set, or an empty string passed for any credential, raises ``ValueError``
+        rather than falling back to another identity.
 
         Args:
             token: Personal access token from https://www.discogs.com/settings/developers.

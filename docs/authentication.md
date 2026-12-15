@@ -32,7 +32,9 @@ when the client is constructed, and only that mode's credentials are used. The p
    is `"none"`.
 
 An explicitly selected but incomplete credential set raises `ValueError` rather than quietly falling back to a
-different account or mode. [OAuth 1.0a](#oauth-10a) below walks through obtaining OAuth access-token credentials.
+different account or mode. So does an empty string passed for any credential argument, such as `token=""` from an
+unset setting: only an omitted argument (`None`) can fall back to the environment. An empty environment variable
+counts as unset. [OAuth 1.0a](#oauth-10a) below walks through obtaining OAuth access-token credentials.
 
 > [!TIP]
 > Use a `.env` file with [python-dotenv](https://pypi.org/project/python-dotenv/) or
