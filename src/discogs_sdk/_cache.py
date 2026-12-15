@@ -120,7 +120,7 @@ class _ClearFence:
     a read sent before a clear and answered after it never stores pre-clear data.
     """
 
-    __slots__ = ("generation", "lock")
+    __slots__ = ("__weakref__", "generation", "lock")
 
     def __init__(self) -> None:
         self.generation = 0
@@ -130,6 +130,38 @@ class _ClearFence:
         # A lock cannot be pickled, and a copy of a cache is a separate cache with
         # no read in flight, so a pickled or deep-copied fence starts afresh.
         return (_ClearFence, ())
+
+
+# SQLiteCache instances in this process that open the same database file, by
+# any path, share one clear fence, keyed by the file's (st_dev, st_ino), so a
+# clear through one keeps reads noted through another from storing. A fence
+# lives as long as a cache holds it.
+_SHARED_FENCES: weakref.WeakValueDictionary[tuple[int, int], _ClearFence] = (
+    weakref.WeakValueDictionary()
+)
+_SHARED_FENCES_LOCK = threading.Lock()
+
+
+def _shared_fence(file_id: tuple[int, int]) -> _ClearFence:
+    """Return the clear fence of the database file *file_id*, made on first use."""
+    with _SHARED_FENCES_LOCK:
+        fence = _SHARED_FENCES.get(file_id)
+        if fence is None:
+            fence = _ClearFence()
+            _SHARED_FENCES[file_id] = fence
+        return fence
+
+
+def _forget_shared_fences() -> None:
+    # A forked child is another process, which the parent's clears never reach,
+    # and a fence lock some parent thread held at the fork stays held in it.
+    global _SHARED_FENCES, _SHARED_FENCES_LOCK
+    _SHARED_FENCES = weakref.WeakValueDictionary()
+    _SHARED_FENCES_LOCK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_forget_shared_fences)
 
 
 class ResponseCache(ABC):
@@ -154,6 +186,8 @@ class ResponseCache(ABC):
     the clients cleared it (``clear_cache()``, or the clear after a successful
     write) from storing its response, so a backend needs nothing for that. A
     ``clear()`` called on the backend directly is not one of those clears.
+    ``SQLiteCache`` instances in one process that open the same database file
+    count as one cache for this.
     """
 
     _clear_fence: _ClearFence
@@ -211,9 +245,33 @@ class ResponseCache(ABC):
     def close(self) -> None:
         """Release resources. No-op if not applicable."""
 
+    def _fence_bound(self) -> bool:
+        """Whether ``_clear_fence`` is settled. It is from the start here."""
+        return True
+
+    def _bind_fence(self) -> None:
+        """Settle ``_clear_fence``; may do I/O. Nothing to do here."""
+
+
+def fence_bound(cache: ResponseCache) -> bool:
+    """Whether *cache* can note a generation without ``bind_fence()`` first."""
+    return cache._fence_bound()
+
+
+def bind_fence(cache: ResponseCache) -> None:
+    """Settle *cache*'s fence; ``SQLiteCache`` opens its database for it.
+
+    Blocking: an async caller runs it on a worker thread. An exception the open
+    raises propagates.
+    """
+    cache._bind_fence()
+
 
 def clear_generation(cache: ResponseCache) -> int:
-    """Return the number a read notes before it sends, for ``store_unless_cleared``."""
+    """Return the number a read notes before it sends, for ``store_unless_cleared``.
+
+    Call ``bind_fence()`` first unless ``fence_bound()`` holds.
+    """
     return cache._clear_fence.generation
 
 
@@ -243,8 +301,17 @@ def clear_fenced(cache: ResponseCache) -> None:
     The generation moves before ``clear()`` runs, so a clear that raises still
     keeps those reads out: what it failed to drop may be stale already, and no
     more pre-clear data should join it. An exception ``clear()`` raises
-    propagates.
+    propagates, and so does one raised while ``SQLiteCache`` opens its database
+    to take the fence of its file. The generation moves then too: once the file
+    is identified, before the connect, that fence is the file's.
     """
+    try:
+        cache._bind_fence()
+    except Exception:
+        fence = cache._clear_fence
+        with fence.lock:
+            fence.generation += 1
+        raise
     fence = cache._clear_fence
     with fence.lock:
         fence.generation += 1
@@ -323,6 +390,11 @@ class SQLiteCache(ResponseCache):
     a client logs a failed store and still returns the response, so a broken
     database never fails a request. Using the cache after ``close()`` raises
     ``RuntimeError``.
+
+    Instances in one process that open the same database file, by any path,
+    share their clear fence: a client's ``clear_cache()``, or its clear after a
+    successful write, keeps reads in flight through any of them from storing.
+    Other processes using the file are not coordinated.
     """
 
     def __init__(self, ttl: float, cache_dir: Path) -> None:
@@ -362,6 +434,10 @@ class SQLiteCache(ResponseCache):
             raise RuntimeError("SQLiteCache is closed")
         if self._db is not None:
             return self._db
+        # Each attempt starts on a fence of its own, so a clear whose attempt
+        # fails before it identifies the file fences no file an earlier failed
+        # attempt identified.
+        self._clear_fence = _ClearFence()
         try:
             _make_private_dirs(self._dir)
         except OSError as exc:
@@ -373,6 +449,10 @@ class SQLiteCache(ResponseCache):
                 info = os.stat(self._path)
             except OSError as exc:
                 raise self._error("vet the database file", exc) from exc
+            # Taken before the connect, so a clear whose connect fails still
+            # fences the reads of other caches on this file. No read noted the
+            # fence this replaces: a read binds the fence before noting it.
+            self._clear_fence = _shared_fence((info.st_dev, info.st_ino))
             try:
                 db = sqlite3.connect(self._path, check_same_thread=False)
             except sqlite3.Error as exc:
@@ -399,6 +479,16 @@ class SQLiteCache(ResponseCache):
         except sqlite3.Error as exc:
             self._fail(db, "create the cache table", exc)
         return db
+
+    def _fence_bound(self) -> bool:
+        # Open, the cache has the fence of its database file for good; closed,
+        # it keeps the one it had.
+        return self._db is not None or self._closed
+
+    def _bind_fence(self) -> None:
+        with self._lock:
+            if not self._closed:
+                self._connection()
 
     def _ensure_table(self, db: sqlite3.Connection) -> None:
         # Every operation retries until it lands, so a lock another process held

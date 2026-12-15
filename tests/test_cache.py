@@ -19,6 +19,7 @@ import warnings
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -761,3 +762,118 @@ class TestCopiedCustomCache:
         assert duplicate_cache.get("GET:http://x/3") is None
         # The original's fence is untouched by the copy's clear.
         assert _cache.clear_generation(cache) == 0
+
+
+def _assert_clear_stops_store(first: SQLiteCache, second: SQLiteCache) -> None:
+    """A clear through a never-opened *first* stops a store noted through *second*."""
+    # As a read does: the fence is bound, which opens the cache, then noted.
+    assert not _cache.fence_bound(second)
+    _cache.bind_fence(second)
+    assert _cache.fence_bound(second)
+    generation = _cache.clear_generation(second)
+    _cache.clear_fenced(first)
+    assert not _cache.store_unless_cleared(
+        second, generation, "GET:http://x/1", 200, {}, b"a"
+    )
+    assert second.get("GET:http://x/1") is None
+    first.close()
+    second.close()
+
+
+class TestSQLiteCacheSharedFence:
+    """SQLite caches on one database file share a clear fence, whatever path
+    names it; caches on other files do not."""
+
+    def test_same_directory(self, tmp_path):
+        _assert_clear_stops_store(
+            SQLiteCache(ttl=60, cache_dir=tmp_path),
+            SQLiteCache(ttl=60, cache_dir=tmp_path),
+        )
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="needs symlinks")
+    def test_directory_reached_through_a_symlink(self, tmp_path):
+        real = tmp_path / "real"
+        real.mkdir()
+        link = tmp_path / "link"
+        link.symlink_to(real, target_is_directory=True)
+        _assert_clear_stops_store(
+            SQLiteCache(ttl=60, cache_dir=link),
+            SQLiteCache(ttl=60, cache_dir=real),
+        )
+
+    def test_relative_directory_built_in_another_working_directory(
+        self, tmp_path, monkeypatch
+    ):
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b").mkdir()
+        monkeypatch.chdir(tmp_path / "a")
+        first = SQLiteCache(ttl=60, cache_dir=Path("cache"))
+        monkeypatch.chdir(tmp_path / "b")
+        # Both open b/cache/cache.db, where they are first used.
+        _assert_clear_stops_store(first, SQLiteCache(ttl=60, cache_dir=Path("cache")))
+
+    def test_clear_whose_connect_fails_still_stops_the_store(
+        self, tmp_path, monkeypatch
+    ):
+        first = SQLiteCache(ttl=60, cache_dir=tmp_path)
+        second = SQLiteCache(ttl=60, cache_dir=tmp_path)
+        _cache.bind_fence(second)
+        generation = _cache.clear_generation(second)
+
+        def refuse(*args, **kwargs):
+            raise sqlite3.OperationalError("unable to open database file")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(sqlite3, "connect", refuse)
+            with pytest.raises(CacheError, match="open the database"):
+                _cache.clear_fenced(first)
+        assert not _cache.store_unless_cleared(
+            second, generation, "GET:http://x/1", 200, {}, b"a"
+        )
+        first.close()
+        second.close()
+
+    def test_failed_attempt_before_identifying_a_file_fences_none(
+        self, tmp_path, monkeypatch
+    ):
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b").mkdir()
+        # In b, "cache" is a file, so an open there fails before it finds a
+        # database.
+        (tmp_path / "b" / "cache").write_bytes(b"")
+        monkeypatch.chdir(tmp_path / "a")
+        reader = SQLiteCache(ttl=60, cache_dir=Path("cache"))
+        writer = SQLiteCache(ttl=60, cache_dir=Path("cache"))
+        _cache.bind_fence(reader)
+
+        def refuse(*args, **kwargs):
+            raise sqlite3.OperationalError("unable to open database file")
+
+        # The writer finds a/cache/cache.db, then fails to connect to it.
+        with monkeypatch.context() as patched:
+            patched.setattr(sqlite3, "connect", refuse)
+            with pytest.raises(CacheError, match="open the database"):
+                _cache.clear_fenced(writer)
+        generation = _cache.clear_generation(reader)
+        monkeypatch.chdir(tmp_path / "b")
+        with pytest.raises(CacheError, match="vet the database file"):
+            _cache.clear_fenced(writer)
+        # That clear identified no file, so a/cache/cache.db stays unfenced.
+        assert _cache.store_unless_cleared(
+            reader, generation, "GET:http://x/1", 200, {}, b"a"
+        )
+        reader.close()
+        writer.close()
+
+    def test_caches_on_other_files_keep_their_own_fence(self, tmp_path):
+        first = SQLiteCache(ttl=60, cache_dir=tmp_path / "a")
+        second = SQLiteCache(ttl=60, cache_dir=tmp_path / "b")
+        _cache.bind_fence(second)
+        generation = _cache.clear_generation(second)
+        _cache.clear_fenced(first)
+        assert _cache.store_unless_cleared(
+            second, generation, "GET:http://x/1", 200, {}, b"a"
+        )
+        assert second.get("GET:http://x/1") == (200, {}, b"a")
+        first.close()
+        second.close()
