@@ -18,6 +18,14 @@ the writes, which change the account the token belongs to: requesting an
 inventory export, uploading inventory changes (which put listings up for sale
 at once) and editing the profile. Each one says what it changes before it runs;
 none of them can be undone by the example.
+
+The export is downloaded only once a status read reports it finished. The
+example reads the status at most 12 times, 10 seconds apart. Once the export
+has finished, it saves the CSV to a new file in the working directory,
+inventory-export-<id>.csv; if that file already exists, it skips the download
+rather than replace the file. If the export has not finished by the last read,
+the example prints the export id to stderr and stops there, with exit status 0,
+before the uploads and the profile edit.
 """
 
 import os
