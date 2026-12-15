@@ -40,9 +40,10 @@ def releases_added_since(
     ``sort_order="desc"``, newest-added first, one page at a time through
     ``fetch()``. It looks up each result in order with ``client.releases.get()``
     to read its ``date_added``, keeps the releases added at or after *since*,
-    and stops at the first one added before it. Every returned release
-    therefore has a verified ``date_added``, and nothing added before *since* is
-    returned.
+    and stops at the first one added before it, or when the search offers no
+    next page. A page without results does not end the scan while the search
+    offers a next page. Every returned release therefore has a verified
+    ``date_added``, and nothing added before *since* is returned.
 
     Completeness rests on an assumption: the search sorts by the same
     ``date_added`` that a release lookup returns, and the order holds across
@@ -137,7 +138,8 @@ def releases_added_since(
                 if added < cutoff:
                     return ReleasesAddedSince(found, complete=True)
                 found.append(release)
-            if not result.items or not result.urls.get("next"):
+            # An empty page does not end the scan while a next page is offered.
+            if not result.urls.get("next"):
                 return ReleasesAddedSince(found, complete=True)
             page += 1
 

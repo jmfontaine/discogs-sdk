@@ -175,7 +175,8 @@ with Discogs() as client:
 
 - **Completeness assumes the sort holds.** The helper searches with `sort="date_added"` and `sort_order="desc"`,
   newest-added first, and looks up each result to read its `date_added`, stopping at the first release added before
-  the date. Every release it returns has a verified date. It assumes that the search sorts by the same `date_added`
+  the date or when the search offers no next page; a page without results does not end the scan while a next page is
+  offered. Every release it returns has a verified date. It assumes that the search sorts by the same `date_added`
   that a release lookup returns, and that the order holds across pages: a newer release that Discogs sorts after an
   older one is never seen. A `date_added` newer than the one before it shows the sort is not holding and raises
   `DiscogsError`.
