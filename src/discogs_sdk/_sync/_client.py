@@ -321,11 +321,23 @@ class Discogs(BaseClient):
             lookup_ms = (time.monotonic() - t0) * 1000
             if cached is not None:
                 status, cached_headers, body = cached
-                response = httpx2.Response(
-                    status_code=status, headers=cached_headers, content=body
-                )
                 served = True
-                if parse is not None:
+                if not 200 <= status < 300:
+                    # The SDK stores only a 2xx, so another writer made this
+                    # entry, and serving it would turn an error into a success.
+                    served = False
+                    logger.warning(
+                        "Rejected the cached response for %s %s, whose status %d is not a success; dropping it",
+                        method.upper(),
+                        req.url,
+                        status,
+                    )
+                    self._discard(self._cache, cache_key)
+                else:
+                    response = httpx2.Response(
+                        status_code=status, headers=cached_headers, content=body
+                    )
+                if served and parse is not None:
                     try:
                         parsed = parse(response.json())
                     except Exception as exc:  # noqa: BLE001 - any parse failure

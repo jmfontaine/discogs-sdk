@@ -12,8 +12,9 @@ are.
 Every cache hit is parsed again before it is returned. An entry that no longer parses, because an older SDK version
 or another process sharing the SQLite file wrote it, is never served: the SDK logs a warning on the `discogs_sdk`
 logger, asks the cache to delete the entry, and sends the request to the network once more, storing the new body if
-it parses. Such a hit therefore costs one request, and the call's single `RequestEvent` describes that network fetch.
-Inside `cache_only()` nothing is sent and the call raises `CacheMissError`.
+it parses. A hit whose status is not a 2xx, from any backend, is rejected the same way, since the SDK never stores
+one. Such a hit therefore costs one request, and the call's single `RequestEvent` describes that network fetch. Inside
+`cache_only()` nothing is sent and the call raises `CacheMissError`.
 
 Entries are keyed by method, fully resolved URL, the effective `Accept` representation, and a non-reversible digest of
 the selected mode's credentials, so two clients sharing one cache — or one SQLite directory — never serve each other's
@@ -67,9 +68,11 @@ Call `SQLiteCache.open()` on a cache you build yourself to run those checks up f
 Once open, the SQLite cache never fails a request. If its database is locked by another process, read-only, full or
 corrupt, a lookup logs a warning on the `discogs_sdk` logger and counts as a miss, and a store raises `CacheError`,
 which the client logs as a warning before returning the response; the call's `RequestEvent` then reports `stored=False`.
-Either way the response still reaches you. Using the cache after it has been closed raises `RuntimeError`
-(`clear_cache()` reports it as a `CacheError` chained to it, with `path` `None`). The database runs in WAL mode, so
-`cache.db-wal` and `cache.db-shm` may appear next to `cache.db`.
+Either way the response still reaches you. A row the SDK could not have written, such as headers that are not a JSON
+mapping of strings or a body stored as text, is logged, deleted where the database allows, and counted as a miss too.
+Using the cache after it has been closed raises `RuntimeError` (`clear_cache()` reports it as a `CacheError` chained to
+it, with `path` `None`). The database runs in WAL mode, so `cache.db-wal` and `cache.db-shm` may appear next to
+`cache.db`.
 
 `client.clear_cache()` purges every entry and returns `None`. Like the clear after a write, it keeps reads already in
 flight from storing what they fetched; calling the backend's own `clear()` purges the entries but does not. A purge

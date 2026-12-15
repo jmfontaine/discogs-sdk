@@ -223,7 +223,8 @@ class ResponseCache(ABC):
         """Drop the entry for *key*, if any. Does nothing unless overridden.
 
         The client calls it for a cached entry it rejected because the body no
-        longer parses for the SDK's models. Deletion is best effort: an exception
+        longer parses for the SDK's models or its status is not 2xx, which the
+        SDK never stores. Deletion is best effort: an exception
         is logged and ignored, and the SDK does not rely on it for correctness,
         since it parses every hit and never serves one that fails. A backend
         that keeps this default holds such an entry until a later fetch stores
@@ -318,6 +319,54 @@ def clear_fenced(cache: ResponseCache) -> None:
         cache.clear()
 
 
+# Every column the SDK reads back comes as the storage type set() writes, or as
+# NULL (which no column of the table holds) when it is another. The headers come
+# as bytes in the database's text encoding, decoded here: a TEXT value that is
+# not valid in it would make fetching the row itself fail, and the row could
+# then never be dropped.
+_GET_SQL = (
+    "SELECT"
+    " CASE WHEN typeof(expires_at) IN ('integer', 'real') THEN expires_at END,"
+    " CASE WHEN typeof(status) = 'integer' THEN status END,"
+    " CASE WHEN typeof(headers) = 'text' THEN CAST(headers AS BLOB) END,"
+    " CASE WHEN typeof(body) = 'blob' THEN body END"
+    " FROM cache_entries WHERE key = ?"
+)
+
+
+def _decode_row(
+    expires_at: float | None,
+    status: int | None,
+    headers_json: bytes | None,
+    body: bytes | None,
+) -> CacheEntry | str:
+    """Return the entry a ``_GET_SQL`` row holds, or why it holds none."""
+    if expires_at is None:
+        return "expiry is not a number"
+    if status is None:
+        return "status is not an integer"
+    if body is None:
+        return "body is not a blob"
+    if headers_json is None:
+        return "headers are not text"
+    try:
+        # Bytes, so json detects UTF-16 from a database created with it.
+        headers = json.loads(headers_json)
+    except (ValueError, RecursionError):
+        return "headers are not JSON"
+    # ASCII, since a response cannot be built from any other header, and that
+    # also keeps out the lone surrogates json lets through from bytes.
+    if not isinstance(headers, dict) or not all(
+        isinstance(name, str)
+        and isinstance(value, str)
+        and name.isascii()
+        and value.isascii()
+        for name, value in headers.items()
+    ):
+        return "headers are not a mapping of ASCII strings"
+    return status, headers, body
+
+
 class MemoryCache(ResponseCache):
     """In-memory cache using ``time.monotonic()`` (immune to clock adjustments)."""
 
@@ -388,8 +437,11 @@ class SQLiteCache(ResponseCache):
     ``delete`` leaves the entry. ``set`` and ``clear`` raise ``CacheError``
     instead, chained to the SQLite error, and leave the entries as they were;
     a client logs a failed store and still returns the response, so a broken
-    database never fails a request. Using the cache after ``close()`` raises
-    ``RuntimeError``.
+    database never fails a request. A row that holds no usable entry (a status
+    or expiry that is not a number, headers that are not a JSON mapping of
+    ASCII strings, a body that is not a blob) is logged as a warning, deleted
+    unless the database refuses, and reported as a miss by ``get``. Using the
+    cache after ``close()`` raises ``RuntimeError``.
 
     Instances in one process that open the same database file, by any path,
     share their clear fence: a client's ``clear_cache()``, or its clear after a
@@ -549,22 +601,38 @@ class SQLiteCache(ResponseCache):
             db = self._connection()
             try:
                 self._ensure_table(db)
-                row = db.execute(
-                    "SELECT expires_at, status, headers, body "
-                    "FROM cache_entries WHERE key = ?",
-                    (key,),
-                ).fetchone()
+                row = db.execute(_GET_SQL, (key,)).fetchone()
                 if row is None:
                     return None
-                expires_at, status, headers_json, body = row
-                if time.time() >= expires_at:
+                entry = _decode_row(*row)
+                if isinstance(entry, str):
+                    # Unusable: edited, corrupt, or holding a header no response
+                    # can carry. Read again in a write transaction, so a row
+                    # another cache on this file has just replaced is kept, then
+                    # dropped here, since the lock is held and delete() would
+                    # take it again.
+                    db.execute("BEGIN IMMEDIATE")
+                    row = db.execute(_GET_SQL, (key,)).fetchone()
+                    entry = None if row is None else _decode_row(*row)
+                    if isinstance(entry, str):
+                        logger.warning(
+                            "SQLite cache %s: dropping a malformed entry: %s",
+                            self._path,
+                            entry,
+                        )
+                        db.execute("DELETE FROM cache_entries WHERE key = ?", (key,))
+                        entry = None
+                    db.commit()
+                    if entry is None:
+                        return None
+                if time.time() >= row[0]:
                     db.execute("DELETE FROM cache_entries WHERE key = ?", (key,))
                     db.commit()
                     return None
             except sqlite3.Error as exc:
                 self._fail(db, "read an entry", exc)
                 return None
-            return status, json.loads(headers_json), bytes(body)
+            return entry
 
     def set(
         self, key: str, status_code: int, headers: dict[str, str], body: bytes
