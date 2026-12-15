@@ -33,7 +33,8 @@ from discogs_sdk import Discogs
 client = Discogs()  # reads DISCOGS_TOKEN from the environment
 release = client.releases.get(352665)
 print(release.title)
-for result in client.search(query="Nine Inch Nails", type="artist"):
+first_page = client.search(query="Nine Inch Nails", type="artist", page=1).fetch()
+for result in first_page.items:
     print(result.title)
 identity = client.user.identity()
 user = client.users.get(identity.username)
@@ -48,7 +49,7 @@ for item in user.collection.folders.get(0).releases.list():
 |---|---|---|
 | `discogs_client.Client("ua/1.0", user_token=t)` | `Discogs(token=t)`, or `Discogs()` with `DISCOGS_TOKEN` | Pass `user_agent="ua/1.0"` to keep the old custom header. |
 | `d.release(id)`, `d.artist(id)`, `d.master(id)`, `d.label(id)` | `client.releases.get(id)`, `client.artists.get(id)`, `client.masters.get(id)`, `client.labels.get(id)` | All return lazy proxies. |
-| `d.search(q, type="release").page(1)` | `for r in client.search(query=q, type="release")` | Closest equivalent. `.page(1)` fetches one page; SDK iteration continues through later pages until stopped. |
+| `d.search(q, type="release").page(n)` | `client.search(query=q, type="release", page=n).fetch().items` | One logical GET for page `n`, like `.page(n)`. Iterating `client.search(...)` instead requests page after page until stopped. |
 | `d.identity()` | `client.user.identity()` | Returns `Identity`, not the predecessor's full `User`; then `user = client.users.get(identity.username)`. |
 | `me.collection_folders[0].releases` | `client.users.get(name).collection.folders.get(0).releases.list()` | Predecessor `[0]` is a list index; SDK `get(0)` is folder id 0 ("All"). |
 | `me.wantlist.add(release, notes=…)` | `user.wantlist.create(release_id=…)`, then `user.wantlist.update(release_id, notes=…, rating=…)` | Create takes only the id: Discogs drops notes and rating on that endpoint. |
@@ -81,10 +82,19 @@ data attribute access sends the GET, and that is where `NotFoundError` is raised
 attribute access. With `AsyncDiscogs`, `await` the proxy instead. See
 [Behaviors to know](getting-started.md#lazy-loading).
 
-**Iteration instead of `.page(n)`.** A page has no `.page(n)`, `.pages` or `.count`, and no `len()` or indexing.
-Iterate it, and `break` once you have enough; each page costs a request against the rate limit. `per_page` sets the
-page size, and `total_items`/`total_pages` are filled in once the first page arrives. See
-[Pagination](pagination.md).
+**`fetch()` or iteration instead of `.page(n)`.** A listing has no `.page(n)`, `.pages` or `.count`, and no `len()`
+or indexing. For one page, create the listing with `page=n` and call `fetch()`, as above: it costs exactly one logical
+GET and returns that page's `items` without following the next link. For every result, iterate the listing instead,
+and `break` once you have enough: iteration requests the next page as soon as the current one runs out, and each
+network attempt counts against the rate limit. `per_page` sets the page size, and `total_items`/`total_pages` are
+filled in once the first page arrives. With `AsyncDiscogs`, `await listing.fetch()` and iterate with `async for`. See
+[Pagination](pagination.md#fetching-one-page).
+
+```python
+# Every result, page after page, until the loop stops.
+for result in client.search(query="Nine Inch Nails", type="artist"):
+    print(result.title)
+```
 
 **Typed models instead of `.data`.** Every field is a typed attribute with a Python name: `catalog_number` rather than
 `catno`, `extra_artists` rather than `extraartists` (the full list is in [Models](models.md#field-naming)).

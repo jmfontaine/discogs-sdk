@@ -197,6 +197,27 @@ def _search(router: MockRouter) -> None:
     )
 
 
+def _search_two_pages(router: MockRouter) -> None:
+    # Page 1 links to page 2, so iterating sends two requests and fetch() one.
+    # A request for any other page goes unrouted, which fails the run.
+    router.get("/database/search", params={"page": "2"}).respond(
+        200,
+        json=make_paginated_response(
+            "results", [make_search_result()], page=2, pages=2, total_items=2
+        ),
+    )
+    router.get("/database/search", params={"page": "1"}).respond(
+        200,
+        json=make_paginated_response(
+            "results",
+            [make_search_result()],
+            pages=2,
+            total_items=2,
+            next_url="https://api.discogs.com/database/search?page=2",
+        ),
+    )
+
+
 def _artist_releases(router: MockRouter) -> None:
     router.get("/artists/3857/releases").respond(
         200, json=make_paginated_response("releases", [make_artist_release()])
@@ -458,7 +479,7 @@ DOC_ROUTES: dict[str, DocRoutes] = {
     "docs/migrating-from-python3-discogs-client.md": DocRoutes(
         routes=(
             _release,
-            _search,
+            _search_two_pages,
             _identity,
             _folder_zero_releases,
             _want_writes,
@@ -466,7 +487,7 @@ DOC_ROUTES: dict[str, DocRoutes] = {
             _collection_value,
         ),
         requests=(
-            # Before and after
+            # Before and after: fetch() requests page 1 and not the page it links
             RELEASE_GET,
             SEARCH_GET,
             "GET /oauth/identity",
@@ -476,6 +497,9 @@ DOC_ROUTES: dict[str, DocRoutes] = {
             f"POST {WANT}",
             "POST /marketplace/listings",
             "DELETE /marketplace/listings/41578241",
+            # Iterating every result: page 1, then page 2
+            SEARCH_GET,
+            SEARCH_GET,
             # Default timeout: an injected httpx2 client
             RELEASE_GET,
             # User objects; the rate-limit guard sends nothing
