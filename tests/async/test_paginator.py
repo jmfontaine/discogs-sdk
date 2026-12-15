@@ -1121,3 +1121,130 @@ class TestInjectedClientDefaultParams:
         assert again == [1, 2]
         assert response.json()["releases"][0]["id"] == 2
         assert len(sent) == 2
+
+
+def _one(release_id: int | None, page: int, next_url: str | None) -> dict:
+    """A one-item page of ``_releases`` (none for *release_id* ``None``)."""
+    items = [] if release_id is None else [make_release(id=release_id)]
+    return make_paginated_response(
+        "releases", items, page=page, pages=2, per_page=1, next_url=next_url
+    )
+
+
+FIRST_PAGE = f"{RELEASES}?page=1&per_page=1"
+# Page 1, padded past the length int() converts.
+PADDED_1 = "0" * 5000 + "1"
+CURSOR = f"{RELEASES}?cursor=b"
+
+
+class TestNextLinkCycle:
+    """A next link back to a page this iterator fetched raises before the request."""
+
+    @pytest.mark.parametrize(
+        ("bodies", "yielded"),
+        [
+            # A page linking to its own URL.
+            pytest.param([_one(1, 1, FIRST_PAGE)] * 4, [1], id="self-link"),
+            # Back to the first page, by number: its URL was built from parameters.
+            pytest.param(
+                [_one(1, 1, RELEASES_PAGE_2), _one(2, 2, f"{RELEASES}?page=1")] * 2,
+                [1, 2],
+                id="two-page-cycle",
+            ),
+            # The same number, written differently.
+            pytest.param(
+                [_one(1, 1, RELEASES_PAGE_2), _one(2, 2, f"{RELEASES}?page={PADDED_1}")]
+                * 2,
+                [1, 2],
+                id="zero-padded-page",
+            ),
+            # Back to a followed link without a page number, by URL.
+            pytest.param(
+                [_one(1, 1, CURSOR), _one(2, 2, CURSOR)] * 2,
+                [1, 2],
+                id="url-without-page",
+            ),
+        ],
+    )
+    async def test_cycle_raises_without_repeating_items(
+        self, client, respx_mock, bodies, yielded
+    ):
+        route = _serve(respx_mock, "/releases", bodies)
+        page = _releases(client)
+        ids = []
+
+        with pytest.raises(DiscogsError, match="^GET /releases: the next link leads"):
+            async for item in page:
+                ids.append(item.id)
+
+        assert ids == yielded
+        assert route.call_count == len(yielded)
+        # It keeps its place: the next call raises again, still without a request.
+        with pytest.raises(DiscogsError, match="already fetched"):
+            await anext(page)
+        assert route.call_count == len(yielded)
+
+    async def test_first_page_number_is_read_as_sent(self, client, respx_mock):
+        bodies: list[object] = [
+            _one(1, 1, RELEASES_PAGE_2),
+            _one(2, 2, f"{RELEASES}?page=1"),
+        ] * 2
+        route = _serve(respx_mock, "/releases", bodies)
+        page = AsyncPage(
+            client=client,
+            path="/releases",
+            # Sent as page=1&per_page=1.
+            params={"page": ["1"], "per_page": 1},
+            model_cls=Release,
+            items_key="releases",
+        )
+        ids = []
+
+        with pytest.raises(DiscogsError, match=r"already fetched \(page 1\)"):
+            async for item in page:
+                ids.append(item.id)
+
+        assert ids == [1, 2]
+        assert route.call_count == 2
+
+    async def test_empty_self_linked_page_raises_instead_of_spinning(
+        self, client, respx_mock
+    ):
+        route = _serve(respx_mock, "/releases", [_one(None, 1, FIRST_PAGE)] * 4)
+
+        with pytest.raises(DiscogsError, match=r"already fetched \(page 1\)"):
+            await anext(_releases(client))
+
+        assert route.call_count == 1
+
+    async def test_fetch_and_a_retried_page_are_not_repeats(
+        self, no_retry_client, respx_mock
+    ):
+        first = respx.MockResponse(200, json=_one(1, 1, RELEASES_PAGE_2))
+        route = respx_mock.get("/releases").mock(
+            side_effect=[
+                first,
+                first,
+                respx.MockResponse(503),
+                respx.MockResponse(200, json=_one(2, 2, None)),
+                first,
+            ]
+        )
+        page = _releases(no_retry_client)
+
+        assert [r.id for r in (await page.fetch()).items] == [1]
+        assert (await anext(page)).id == 1
+        with pytest.raises(DiscogsAPIError):
+            await anext(page)
+        assert (await anext(page)).id == 2
+        assert [r.id for r in (await page.fetch()).items] == [1]
+        with pytest.raises(StopAsyncIteration):
+            await anext(page)
+
+        assert [str(call.request.url) for call in route.calls] == [
+            FIRST_PAGE,
+            FIRST_PAGE,
+            RELEASES_PAGE_2,
+            RELEASES_PAGE_2,
+            FIRST_PAGE,
+        ]

@@ -102,6 +102,13 @@ The two plain lists, collection folders and custom fields, are checked the same 
 body that is not an object, or whose `folders` or `fields` is not an array, raises
 `DiscogsError`, and an absent one is an empty list.
 
+A `next` link that leads back to a page the iterator already fetched, by its URL or by
+its `page` number, would repeat items forever, so it raises `DiscogsError` naming the
+endpoint before any request is sent, for example `GET /artists/3857/releases: the next
+link leads back to a page this iterator already fetched (page 1), so pagination would
+never end`. The iterator keeps its place, and every later call raises the same way. A
+page that failed and is requested again, and `fetch()`, never count as repeats.
+
 ## One consumer, one pass
 
 A page returned by `.list()` or `search()` is a single-pass iterator for one consumer. Several threads or tasks
