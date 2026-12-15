@@ -42,8 +42,10 @@ from discogs_sdk._cache import (
     MemoryCache,
     ResponseCache,
     SQLiteCache,
+    bind_fence,
     clear_fenced,
     clear_generation,
+    fence_bound,
     store_unless_cleared,
 )
 from discogs_sdk._events import RequestEvent
@@ -314,10 +316,18 @@ class AsyncDiscogs(BaseClient):
             cache_key = self._build_cache_key(method, str(req.url), headers["Accept"])
 
             assert self._cache is not None  # narrowed by use_cache
+            t0 = time.monotonic()
+            if not fence_bound(self._cache):
+                # Opens a SQLiteCache, which then takes the clear fence its
+                # database file shares with every other cache on it in this
+                # process, so the generation below is noted on that fence.
+                if True:  # ASYNC
+                    await asyncio.to_thread(bind_fence, self._cache)
+                else:
+                    bind_fence(self._cache)
             # Noted before the lookup and the send: a response that arrives after
             # a clear may hold data from before it, so it is then not stored.
             generation = clear_generation(self._cache)
-            t0 = time.monotonic()
             if True:  # ASYNC
                 # A cache may touch the disk (SQLiteCache reads, deletes an expired
                 # row and commits), so it runs on a worker thread. to_thread copies

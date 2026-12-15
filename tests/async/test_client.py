@@ -19,6 +19,7 @@ from discogs_sdk import (
     AuthMode,
     CacheEntry,
     CacheError,
+    CacheMissError,
     Discogs,
     MemoryCache,
     RequestEvent,
@@ -838,6 +839,76 @@ class TestReadsOverlappingAClear:
                 assert release.title == "The Downward Spiral"
         await reader.close()
         self._assert_first_read_not_stored(route, events)
+
+
+class TestReadsOverlappingAClearOfTheSameFile:
+    """Clients that each build their own SQLite cache on one directory keep each
+    other's overlapping reads from storing, as clients sharing one cache do."""
+
+    @pytest.mark.parametrize("clear", ["write", "clear_cache"])
+    async def test_read_overlapping_the_other_clients_clear_is_not_stored(
+        self, tmp_path, clear
+    ):
+        events: list[RequestEvent] = []
+        reader = AsyncDiscogs(
+            token="t", cache=True, cache_dir=tmp_path, on_request=events.append
+        )
+        writer = AsyncDiscogs(token="t", cache=True, cache_dir=tmp_path)
+        calls = 0
+
+        async def answer(request):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                if clear == "write":
+                    await writer.users.get("trent_reznor").collection.folders.update(
+                        1, name="After update"
+                    )
+                else:
+                    writer.clear_cache()
+            return respx.MockResponse(200, json=make_release())
+
+        with mock_router() as router:
+            route = router.get("/releases/352665").mock(side_effect=answer)
+            if clear == "write":
+                router.post(_FOLDER).mock(return_value=_folder("After update"))
+            await reader.releases.get(352665)
+            # The overlapping read left no entry, for either client.
+            for client in (reader, writer):
+                async with client.cache_only():
+                    with pytest.raises(CacheMissError):
+                        await client.releases.get(352665)
+            for _ in range(2):
+                release = await reader.releases.get(352665)
+                assert release.title == "The Downward Spiral"
+        await reader.close()
+        await writer.close()
+        assert route.call_count == 2
+        assert [(e.source, e.stored) for e in events if e.source != "miss"] == [
+            ("network", False),
+            ("network", True),
+            ("cache", False),
+        ]
+
+    async def test_clients_on_other_directories_do_not_hold_each_other_back(
+        self, tmp_path
+    ):
+        events: list[RequestEvent] = []
+        reader = AsyncDiscogs(
+            token="t", cache=True, cache_dir=tmp_path / "a", on_request=events.append
+        )
+        other = AsyncDiscogs(token="t", cache=True, cache_dir=tmp_path / "b")
+
+        def answer(request):
+            other.clear_cache()
+            return respx.MockResponse(200, json=make_release())
+
+        with mock_router() as router:
+            router.get("/releases/352665").mock(side_effect=answer)
+            await reader.releases.get(352665)
+        await reader.close()
+        await other.close()
+        assert [(e.source, e.stored) for e in events] == [("network", True)]
 
 
 class TestNonJsonBodiesAreNotCached:

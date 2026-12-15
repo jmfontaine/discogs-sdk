@@ -32,8 +32,9 @@ sharing the cache, returns its response but does not store it, and its `RequestE
 waits for another to finish. A failed write leaves the cache alone, and a cache that fails to clear is logged without
 failing the write. Proxies and pages already resolved keep their in-memory data, so fetch a new proxy or iterate again
 to see the change. Discogs itself may take a while to show a write, and a refetch made in that window caches what it
-returned. Processes sharing one SQLite file do not see each other's clears this way: a read in one process can still
-store what it fetched before another process cleared the file.
+returned. Clients in one process that each build their own SQLite cache on the same database file, through any path to
+it, count as sharing a cache. Processes sharing one SQLite file do not see each other's clears this way: a read in one
+process can still store what it fetched before another process cleared the file.
 
 A write that fails ambiguously (a timeout, a dropped connection, a 5xx) leaves the cache alone too, and it may still
 have taken effect. To settle it, poll for a bounded time with a new proxy or a new `.list()` iterator inside
