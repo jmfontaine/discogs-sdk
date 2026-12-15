@@ -16,6 +16,7 @@ the writes, which change the collection and wantlist of that user: each one
 says what it changes before it runs, and removes what it added.
 """
 
+import math
 import os
 
 from discogs_sdk import Discogs
@@ -147,25 +148,41 @@ for item in user.collection.releases.get(352665).list():
 
 # ━━ Wantlist ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-# List wantlist (paginated), noting every release already wanted and each
-# (page number, want count) a page reported.
-wants = user.wantlist.list()
+# List the wantlist one page at a time, noting every release already wanted.
+# Iterating user.wantlist.list() is simpler, but this example must know the
+# scan was complete before it writes (see below). fetch() returns one page with
+# its metadata, even a page that lists no want, which iteration skips silently.
+first = user.wantlist.list(page=1, per_page=100).fetch()
+count, size = first.total_items, first.per_page
 wanted: set[int] = set()
-reported: set[tuple[int | None, int | None]] = set()
-for want in wants:
-    reported.add((wants.page, wants.total_items))
-    wanted.add(want.id)
-    if want.basic_information:
-        print(f"  {want.basic_information.title} (rating: {want.rating})")
-reported.add((wants.page, wants.total_items))  # also an empty last page
-
-# Not seeing a want proves it absent only if the listing was complete: after a
-# write, Discogs can count a want before it lists it. Complete means every page
-# up to the last one, fetched or announced, was seen (iteration skips an empty
-# page), and each counted exactly the wants listed.
-last_page = max(wants.page or 0, wants.total_pages or 0)
-every_page = {page for page, _ in reported} == set(range(1, last_page + 1))
-complete = every_page and {count for _, count in reported} == {len(wanted)}
+pages = 0
+complete = False
+if count is not None and size is not None and size > 0:
+    pages = math.ceil(count / size)
+    # An empty wantlist may report one page or none.
+    complete = first.total_pages in (pages, max(pages, 1))
+number, page = 1, first
+while True:
+    for want in page.items:
+        wanted.add(want.id)
+        if want.basic_information:
+            print(f"  {want.basic_information.title} (rating: {want.rating})")
+    # Each page carries its own number and page 1's size, count and page total,
+    # lists no more wants than its size, and links onward only if pages follow.
+    complete = (
+        complete
+        and (page.page, page.per_page, page.total_items, page.total_pages)
+        == (number, size, count, first.total_pages)
+        and len(page.items) <= (size or 0)
+        and bool(page.urls.get("next")) == (number < pages)
+    )
+    if not complete or number >= pages:
+        break
+    number += 1
+    page = user.wantlist.list(page=number, per_page=100).fetch()
+# Not seeing a want proves it absent only if every want counted was listed:
+# after a write, Discogs can count a want before it lists it.
+complete = complete and len(wanted) == count
 
 # Everything below edits and then removes the want, so it runs only when this
 # example adds it: an existing want keeps its notes and rating.
@@ -174,12 +191,11 @@ if not WRITES:
 elif 352665 in wanted:
     print("The Downward Spiral is already wanted; leaving that want as it is.")
 elif not complete:
-    announced = "none" if wants.total_pages is None else wants.total_pages
     print(
         "Skipping the wantlist writes: the listing may hide The Downward Spiral. "
-        f"It listed {len(wanted)} distinct wants, the pages read reported these "
-        f"(page, count) pairs: {sorted(reported, key=str)}, and the page total "
-        f"the last one announced is {announced}."
+        f"Page 1 reported {count} wants on {first.total_pages} pages, and the "
+        f"scan listed {len(wanted)} before it ended or reached a page that "
+        "disagreed."
     )
 else:
     print(

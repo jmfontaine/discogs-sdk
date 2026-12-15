@@ -324,6 +324,24 @@ COLLECTION_UNTIL_WANTLIST: list[Sent] = [
 WANT_NOTES = {"notes": "Looking for original US pressing", "rating": 4}
 
 
+def _one_want_page(
+    ids: list[int], *, page: int, pages: int, total: int
+) -> dict[str, Any]:
+    """A wantlist page of ``ids``, sized one want per page, linking onward while ``page < pages``."""
+    next_url = None
+    if page < pages:
+        next_url = f"https://api.discogs.com{COLLECTION_USER}/wants?page={page + 1}"
+    return make_paginated_response(
+        "wants",
+        [make_want(id=want_id) for want_id in ids],
+        page=page,
+        pages=pages,
+        per_page=1,
+        total_items=total,
+        next_url=next_url,
+    )
+
+
 class TestCollectionExample:
     """examples/collection.py: reads only by default; opted in, it removes what it adds."""
 
@@ -405,41 +423,51 @@ class TestCollectionExample:
         assert _sent(respx_mock) == COLLECTION_UNTIL_WANTLIST
 
     @pytest.mark.parametrize(
-        ("first", "first_count", "second_page", "second_count"),
+        ("first", "second"),
         [
             # A want removed mid-scan: page 2 counts what was listed, but page 1
             # counted one more, which may have been the one this example wants.
-            ([make_want(id=400027)], 3, 2, 2),
-            # An empty page is skipped without a word, its count unseen, and
-            # page 2 counts what was listed.
-            ([], 2, 2, 1),
+            (
+                _one_want_page([400027], page=1, pages=3, total=3),
+                _one_want_page([400028], page=2, pages=2, total=2),
+            ),
+            # An empty page and then a page counting just what it lists.
+            (
+                _one_want_page([], page=1, pages=2, total=2),
+                _one_want_page([400028], page=2, pages=2, total=1),
+            ),
             # Asked for page 2, Discogs answers with page 1 and another count.
-            ([make_want(id=400028)], 2, 1, 1),
+            (
+                _one_want_page([400028], page=1, pages=2, total=2),
+                _one_want_page([400028], page=1, pages=1, total=1),
+            ),
+            # Both at once: iteration would never show page 1's count.
+            (
+                _one_want_page([], page=1, pages=2, total=2),
+                _one_want_page([400028], page=1, pages=1, total=1),
+            ),
+            # A page of one want listing two after an empty page 1.
+            (
+                _one_want_page([], page=1, pages=2, total=2),
+                _one_want_page([400027, 400028], page=2, pages=2, total=2),
+            ),
         ],
-        ids=["count_changed", "empty_page", "page_repeated"],
+        ids=[
+            "count_changed",
+            "empty_page",
+            "page_repeated",
+            "empty_then_repeated",
+            "over_capacity",
+        ],
     )
     def test_a_scan_whose_pages_disagree_writes_nothing(
-        self, respx_mock, run_example, first, first_count, second_page, second_count
+        self, respx_mock, run_example, first, second
     ):
-        page_1 = make_paginated_response(
-            "wants",
-            first,
-            pages=2,
-            total_items=first_count,
-            next_url=f"https://api.discogs.com{COLLECTION_USER}/wants?page=2",
-        )
-        page_2 = make_paginated_response(
-            "wants",
-            [make_want(id=400028)],
-            page=second_page,
-            pages=second_page,
-            total_items=second_count,
-        )
         _route_collection_until_wantlist(respx_mock, [])
         respx_mock.get(f"{COLLECTION_USER}/wants").mock(
             side_effect=[
-                respx.MockResponse(200, json=page_1),
-                respx.MockResponse(200, json=page_2),
+                respx.MockResponse(200, json=first),
+                respx.MockResponse(200, json=second),
             ]
         )
 
@@ -448,6 +476,34 @@ class TestCollectionExample:
         assert _sent(respx_mock) == [
             *COLLECTION_UNTIL_WANTLIST,
             ("GET", f"{COLLECTION_USER}/wants", None),
+        ]
+
+    def test_a_complete_scan_over_two_pages_adds_the_want(
+        self, respx_mock, run_example
+    ):
+        _route_collection_until_wantlist(respx_mock, [])
+        respx_mock.get(f"{COLLECTION_USER}/wants").mock(
+            side_effect=[
+                respx.MockResponse(
+                    200, json=_one_want_page([400027], page=1, pages=2, total=2)
+                ),
+                respx.MockResponse(
+                    200, json=_one_want_page([400028], page=2, pages=2, total=2)
+                ),
+            ]
+        )
+        respx_mock.put(WANT).respond(201, json=make_want(id=352665))
+        respx_mock.post(WANT).respond(200, json=make_want(id=352665))
+        respx_mock.delete(WANT).respond(204)
+
+        run_example("collection.py", writes=True)
+
+        assert _sent(respx_mock) == [
+            *COLLECTION_UNTIL_WANTLIST,
+            ("GET", f"{COLLECTION_USER}/wants", None),
+            ("PUT", WANT, None),
+            ("POST", WANT, WANT_NOTES),
+            ("DELETE", WANT, None),
         ]
 
     def test_a_failed_want_update_still_removes_the_created_want(

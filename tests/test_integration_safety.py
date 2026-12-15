@@ -508,7 +508,28 @@ class TestFolderLifecycle:
 
 
 WANTLIST_PATH = f"/users/{USERNAME}/wants"
-PAGE_2 = f"https://api.discogs.com{WANTLIST_PATH}?page=2&per_page=100"
+
+
+def single_want_page(
+    ids: list[int], *, page: int, pages: int, total: int, link: bool = True
+) -> dict[str, Any]:
+    """A wantlist page of ``ids``, sized one want per page.
+
+    It links onward while ``page < pages``, unless ``link`` is false.
+    """
+    next_url = None
+    if link and page < pages:
+        next_url = f"https://api.discogs.com{WANTLIST_PATH}?page={page + 1}&per_page=1"
+    return make_paginated_response(
+        "wants",
+        [{"id": want_id} for want_id in ids],
+        page=page,
+        pages=pages,
+        per_page=1,
+        total_items=total,
+        next_url=next_url,
+    )
+
 
 EXISTING_WANT = {
     "id": CRUD_RELEASE_ID,
@@ -641,42 +662,38 @@ class TestWantlistLifecycle:
             [{"pagination": {"page": 1, "pages": 1, "per_page": 100}, "wants": []}],
             # The same want on both pages: two listed, one of them twice.
             [
-                make_paginated_response(
-                    "wants", [{"id": 1}], pages=2, total_items=2, next_url=PAGE_2
-                ),
-                make_paginated_response(
-                    "wants", [{"id": 1}], page=2, pages=2, total_items=2
-                ),
+                single_want_page([1], page=1, pages=2, total=2),
+                single_want_page([1], page=2, pages=2, total=2),
             ],
-            # A want removed mid-scan: the last count matches what was listed,
-            # but the first page counted one more, which may have been ours.
+            # A want removed mid-scan: page 2 counts what was listed, but page 1
+            # counted one more, which may have been ours.
             [
-                make_paginated_response(
-                    "wants", [{"id": 1}], pages=2, total_items=3, next_url=PAGE_2
-                ),
-                make_paginated_response(
-                    "wants", [{"id": 2}], page=2, pages=2, total_items=2
-                ),
+                single_want_page([1], page=1, pages=3, total=3),
+                single_want_page([2], page=2, pages=2, total=2),
             ],
-            # An empty page is skipped without a word: its count of two goes
-            # unseen, and the next page's count matches what was listed.
+            # An empty page and then a page counting just what it lists.
             [
-                make_paginated_response(
-                    "wants", [], pages=2, total_items=2, next_url=PAGE_2
-                ),
-                make_paginated_response(
-                    "wants", [{"id": 1}], page=2, pages=2, total_items=1
-                ),
+                single_want_page([], page=1, pages=2, total=2),
+                single_want_page([1], page=2, pages=2, total=1),
             ],
             # Asked for page 2, Discogs answers with page 1 and another count.
             [
-                make_paginated_response(
-                    "wants", [{"id": 1}], pages=2, total_items=2, next_url=PAGE_2
-                ),
-                make_paginated_response("wants", [{"id": 1}], total_items=1),
+                single_want_page([1], page=1, pages=2, total=2),
+                single_want_page([1], page=1, pages=1, total=1),
+            ],
+            # Both at once: an empty page 1, then page 1 again, counting just
+            # what it lists. Iteration never shows the first page's count.
+            [
+                single_want_page([], page=1, pages=2, total=2),
+                single_want_page([1], page=1, pages=1, total=1),
             ],
             # Two pages announced, but no link to the second.
-            [make_paginated_response("wants", [{"id": 1}], pages=2)],
+            [single_want_page([1], page=1, pages=2, total=2, link=False)],
+            # A page of one want listing two after an empty page 1.
+            [
+                single_want_page([], page=1, pages=2, total=2),
+                single_want_page([1, 2], page=2, pages=2, total=2),
+            ],
         ],
         ids=[
             "count_ahead",
@@ -685,7 +702,9 @@ class TestWantlistLifecycle:
             "count_changed",
             "empty_page",
             "page_repeated",
+            "empty_then_repeated",
             "page_unseen",
+            "over_capacity",
         ],
     )
     def test_incomplete_scan_skips_before_any_write(self, client, monkeypatch, scan):
@@ -699,8 +718,11 @@ class TestWantlistLifecycle:
                     client, USERNAME
                 )
 
-            # No PUT, POST or DELETE: the scan alone, every page of it.
+            # No PUT, POST or DELETE: the scan alone, one request per page.
             assert [call.request.method for call in router.calls] == ["GET"] * len(scan)
+            assert [call.request.url.params["page"] for call in router.calls] == [
+                str(number) for number in range(1, len(scan) + 1)
+            ]
 
     def test_incomplete_scan_fails_the_scheduled_job_before_any_write(
         self, client, monkeypatch
@@ -712,9 +734,7 @@ class TestWantlistLifecycle:
             )
 
             with pytest.raises(
-                Failed,
-                match=r"listed 0 distinct wants, but its pages reported counts of "
-                r"page 1: 1, of 1 pages,",
+                Failed, match="it listed 0 distinct wants against a count of 1"
             ):
                 wantlist_workflow.TestWantlistCRUD().test_add_list_delete(
                     client, USERNAME
@@ -822,6 +842,62 @@ class TestWantlistLifecycle:
                 "100",
             ]
 
+    def test_own_leftover_is_reclaimed_from_a_page_that_disagrees(self, client):
+        """Finding the tagged want needs no proof that the scan was complete."""
+        with mock_router() as router:
+            # Two pages announced, but no link to the second.
+            router.get(WANTLIST_PATH).respond(
+                200,
+                json=make_paginated_response(
+                    "wants", [LEFTOVER_WANT], pages=2, per_page=100, total_items=101
+                ),
+            )
+            created = router.put(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(
+                201, json=LEFTOVER_WANT
+            )
+            tagged = router.post(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(
+                200, json=LEFTOVER_WANT
+            )
+            deleted = router.delete(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(204)
+
+            wantlist_workflow.TestWantlistCRUD().test_add_list_delete(client, USERNAME)
+
+            assert created.call_count == 1
+            assert tagged.call_count == 1
+            assert deleted.call_count == 1
+
+    def test_leftover_on_a_later_page_is_awaited_at_that_page_count(self, client):
+        """A count that fell mid-scan must not set a target the listing never reaches."""
+        with mock_router() as router:
+            listing = router.get(WANTLIST_PATH).mock(
+                side_effect=in_turn(
+                    single_want_page([1], page=1, pages=3, total=3),
+                    # A want removed meanwhile: two left, ours among them.
+                    make_paginated_response(
+                        "wants",
+                        [LEFTOVER_WANT],
+                        page=2,
+                        pages=2,
+                        per_page=1,
+                        total_items=2,
+                    ),
+                    make_paginated_response("wants", [LEFTOVER_WANT], total_items=2),
+                )
+            )
+            router.put(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(
+                201, json=LEFTOVER_WANT
+            )
+            router.post(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(
+                200, json=LEFTOVER_WANT
+            )
+            deleted = router.delete(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(204)
+
+            wantlist_workflow.TestWantlistCRUD().test_add_list_delete(client, USERNAME)
+
+            assert deleted.call_count == 1
+            # Two pages of the scan, one probe at the count of 2, one scan.
+            assert listing.call_count == 4
+
     def test_listing_that_lags_behind_the_count_is_scanned_again(self, client, sleeps):
         with mock_router() as router:
             listing = router.get(WANTLIST_PATH).mock(
@@ -900,7 +976,9 @@ class TestWantlistLifecycle:
                 side_effect=in_turn(
                     # 99 wants before the create, so a budget of 8 reads.
                     make_paginated_response(
-                        "wants", [{"id": want_id} for want_id in range(3, 102)]
+                        "wants",
+                        [{"id": want_id} for want_id in range(3, 102)],
+                        per_page=100,
                     ),
                     make_paginated_response("wants", [], total_items=100),
                     make_paginated_response("wants", [], total_items=100),
