@@ -354,8 +354,9 @@ def _decode_row(
         headers = json.loads(headers_json)
     except (ValueError, RecursionError):
         return "headers are not JSON"
-    # ASCII, since a response cannot be built from any other header, and that
-    # also keeps out the lone surrogates json lets through from bytes.
+    # ASCII, since the client rebuilds a response from these strings and encodes
+    # header strings as ASCII, and that also keeps out the lone surrogates json
+    # lets through from bytes.
     if not isinstance(headers, dict) or not all(
         isinstance(name, str)
         and isinstance(value, str)

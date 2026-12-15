@@ -7,7 +7,8 @@ Only successful `GET`/`HEAD` responses are cached, and only once their body has 
 returns: a `GET` body that is not valid JSON (a gateway's HTML page, an empty body) or does not fit its model (a
 release whose `id` is not a number, a page whose `results` is an object) raises its parse error and is never stored,
 so a bad response fails once instead of on every read. Inventory export downloads, which are CSV, are cached as they
-are.
+are. A response whose `Content-Type`, `ETag` or `Last-Modified` header is not ASCII is returned but not stored, since a
+cache hit could not be rebuilt from it; its `RequestEvent` reports `stored=False`.
 
 Every cache hit is parsed again before it is returned. An entry that no longer parses, because an older SDK version
 or another process sharing the SQLite file wrote it, is never served: the SDK logs a warning on the `discogs_sdk`
@@ -68,11 +69,11 @@ Call `SQLiteCache.open()` on a cache you build yourself to run those checks up f
 Once open, the SQLite cache never fails a request. If its database is locked by another process, read-only, full or
 corrupt, a lookup logs a warning on the `discogs_sdk` logger and counts as a miss, and a store raises `CacheError`,
 which the client logs as a warning before returning the response; the call's `RequestEvent` then reports `stored=False`.
-Either way the response still reaches you. A row the SDK could not have written, such as headers that are not a JSON
-mapping of strings or a body stored as text, is logged, deleted where the database allows, and counted as a miss too.
-Using the cache after it has been closed raises `RuntimeError` (`clear_cache()` reports it as a `CacheError` chained to
-it, with `path` `None`). The database runs in WAL mode, so `cache.db-wal` and `cache.db-shm` may appear next to
-`cache.db`.
+Either way the response still reaches you. A row that holds no usable entry, such as headers that are not a JSON
+mapping of ASCII strings or a body stored as text, is logged, deleted where the database allows, and counted as a miss
+too. Using the cache after it has been closed raises `RuntimeError` (`clear_cache()` reports it as a `CacheError`
+chained to it, with `path` `None`). The database runs in WAL mode, so `cache.db-wal` and `cache.db-shm` may appear
+next to `cache.db`.
 
 `client.clear_cache()` purges every entry and returns `None`. Like the clear after a write, it keeps reads already in
 flight from storing what they fetched; calling the backend's own `clear()` purges the entries but does not. A purge
@@ -160,12 +161,12 @@ expired entry; `set(key, status_code, headers, body)` stores one, and raises whe
 warning, still returns the response and reports `stored=False` in the call's `RequestEvent`); `clear()` drops every
 entry, and raises when it cannot (`clear_cache()` passes a `CacheError` on and wraps any other exception in one);
 `close()` releases whatever the backend holds. `delete(key)`, which drops one entry, is optional: the SDK calls it for a
-rejected entry that no longer parses, ignores (and logs) any exception it raises, and does not rely on it, since every
-hit is parsed. Its default does nothing, so such an entry stays until a fresh body overwrites it or it expires, and is
-rejected on every hit until then. The base constructor takes the `ttl` in seconds, and the backend is the one that
-enforces it. A backend must be thread-safe: so that disk I/O never blocks the event loop, `AsyncDiscogs` may call `get`,
-`set`, `delete` and `clear` from worker threads, while `clear_cache()` and `close()` run on the calling thread, and
-concurrent requests overlap. The example takes a lock for that:
+rejected entry, one that no longer parses or whose status is not a 2xx, ignores (and logs) any exception it raises, and
+does not rely on it, since every hit is checked. Its default does nothing, so such an entry stays until a fresh body
+overwrites it or it expires, and is rejected on every hit until then. The base constructor takes the `ttl` in seconds,
+and the backend is the one that enforces it. A backend must be thread-safe: so that disk I/O never blocks the event
+loop, `AsyncDiscogs` may call `get`, `set`, `delete` and `clear` from worker threads, while `clear_cache()` and
+`close()` run on the calling thread, and concurrent requests overlap. The example takes a lock for that:
 
 ```python
 import threading

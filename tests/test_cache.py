@@ -85,7 +85,7 @@ class TestMemoryCache:
 
 
 class TestSQLiteCacheMalformedRows:
-    """A row the SDK could not have written is logged, dropped and missed."""
+    """A row that holds no usable entry is logged, dropped and missed."""
 
     @pytest.mark.parametrize(
         ("column", "expression", "value"),

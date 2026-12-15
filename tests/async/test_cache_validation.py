@@ -355,6 +355,35 @@ class TestErrorStatusHits:
         assert backend.get(key) is None
 
 
+class TestNonAsciiCachedHeaders:
+    """A response whose kept headers could not be rebuilt on a hit is returned but
+    never stored, so no later hit raises."""
+
+    async def test_response_is_returned_and_not_stored(self, backend, caplog):
+        caplog.set_level(logging.DEBUG, logger="discogs_sdk")
+        endpoint = ENDPOINTS["lazy"]
+        events = []
+        with mock_router() as router:
+            route = router.get(endpoint.path).respond(
+                200, json=endpoint.valid, headers=[(b"ETag", b'"\xe9"')]
+            )
+            client = AsyncDiscogs(token="t", cache=backend, on_request=events.append)
+            for _ in range(2):
+                assert await endpoint.call(client) == endpoint.expected
+            key = cache_key(client, endpoint.path)
+            await client.close()
+        assert route.call_count == 2
+        assert [(e.source, e.stored) for e in events] == [
+            ("network", False),
+            ("network", False),
+        ]
+        assert backend.get(key) is None
+        assert any(
+            r.levelno == logging.DEBUG and "is not ASCII" in r.getMessage()
+            for r in caplog.records
+        )
+
+
 class TestFailingDelete:
     async def test_failed_delete_is_logged_and_the_call_refetches(
         self, tmp_path, caplog, fast_sqlite_busy_timeout

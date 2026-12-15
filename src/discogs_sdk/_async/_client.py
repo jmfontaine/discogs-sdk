@@ -498,13 +498,29 @@ class AsyncDiscogs(BaseClient):
                 stored = False
                 # A body that failed to parse would fail on every hit too, so only
                 # one a later hit can use is stored.
+                cache_headers: dict[str, str] | None = None
                 if use_cache and success and parse_error is None:
-                    assert self._cache is not None  # narrowed by use_cache
                     cache_headers = {
                         k: v
                         for k, v in response.headers.items()
                         if k.lower() in _CACHED_HEADERS
                     }
+                    if not all(
+                        k.isascii() and v.isascii() for k, v in cache_headers.items()
+                    ):
+                        # The cache keeps headers as decoded strings, and a hit is
+                        # rebuilt as a response from them, which encodes header
+                        # strings as ASCII, so this entry could never be served.
+                        # Not stored at all, rather than stored without the header.
+                        cache_headers = None
+                        logger.debug(
+                            "Not caching %s %s: a response header it keeps is not "
+                            "ASCII",
+                            method.upper(),
+                            response.request.url,
+                        )
+                if cache_headers is not None:
+                    assert self._cache is not None  # narrowed by use_cache
                     try:
                         if True:  # ASYNC
                             # Awaited before the event and the return, like the
