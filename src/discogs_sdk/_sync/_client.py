@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import cached_property
@@ -210,7 +210,7 @@ class Discogs(BaseClient):
         url: str,
         *,
         json: dict[str, Any] | None = None,
-        params: dict[str, Any] | None = None,
+        params: Mapping[str, Any] | None = None,
         files: dict[str, Any] | None = None,
         cacheable: bool = True,
         parse: None = None,
@@ -223,7 +223,7 @@ class Discogs(BaseClient):
         url: str,
         *,
         json: dict[str, Any] | None = None,
-        params: dict[str, Any] | None = None,
+        params: Mapping[str, Any] | None = None,
         files: dict[str, Any] | None = None,
         cacheable: bool = True,
         parse: Callable[[Any], _T],
@@ -235,7 +235,7 @@ class Discogs(BaseClient):
         url: str,
         *,
         json: dict[str, Any] | None = None,
-        params: dict[str, Any] | None = None,
+        params: Mapping[str, Any] | None = None,
         files: dict[str, Any] | None = None,
         cacheable: bool = True,
         parse: Callable[[Any], Any] | None = None,

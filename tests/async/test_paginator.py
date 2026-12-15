@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+import httpx2
 import pydantic
 import pytest
 import respx
@@ -1005,6 +1006,10 @@ class TestNextLinkOrigin:
                 f"{BASE_URL}/releases?q=a%2Bb&empty=&page=2",
                 "/releases?q=a%2Bb&empty=&page=2",
             ),
+            (
+                f"{BASE_URL}/releases?q=nine%20inch%20nails&q=a,b&page=2",
+                "/releases?q=nine%20inch%20nails&q=a,b&page=2",
+            ),
         ],
     )
     async def test_link_is_rebased_under_base_path(self, upstream, next_url, expected):
@@ -1068,4 +1073,51 @@ class TestNextLinkOrigin:
         await client.close()
 
         assert response.json()["releases"][0]["title"] == "Broken"
+        assert len(sent) == 2
+
+
+class TestInjectedClientDefaultParams:
+    """httpx2 swaps a URL's query for an injected client's default parameters."""
+
+    NEXT = f"{BASE_URL}/releases?page=2&per_page=1&q=a%2Bb&q=c&empty="
+
+    async def test_next_page_keeps_its_query_and_the_defaults(self, upstream):
+        sent, bodies = upstream
+        bodies.extend(_two_pages(self.NEXT))
+        defaults = {"client": "app", "page": "1"}
+        async with httpx2.AsyncClient(params=defaults) as custom:
+            client = AsyncDiscogs(token="test-token", http_client=custom)
+            ids = [item.id async for item in _releases(client)]
+
+        assert ids == [1, 2]
+        second = httpx2.URL(sent[1][0])
+        assert second.copy_with(query=None) == httpx2.URL(RELEASES)
+        assert {key: second.params.get_list(key) for key in second.params} == {
+            "client": ["app"],
+            "page": ["2"],
+            "per_page": ["1"],
+            "q": ["a+b", "c"],
+            "empty": [""],
+        }
+
+    async def test_next_page_is_cached_under_the_url_sent(self, upstream):
+        sent, bodies = upstream
+        bodies.extend(_two_pages(self.NEXT))
+        async with httpx2.AsyncClient(params={"client": "app"}) as custom:
+            client = AsyncDiscogs(token="test-token", http_client=custom, cache=True)
+            _ = [item async for item in _releases(client)]
+            async with client.cache_only():
+                again = [item.id async for item in _releases(client)]
+                # The link's query merged into the defaults, as page 2 was sent.
+                link_params = {
+                    "page": "2",
+                    "per_page": "1",
+                    "q": ["a+b", "c"],
+                    "empty": "",
+                }
+                response = await client._send("GET", RELEASES, params=link_params)
+            await client.close()
+
+        assert again == [1, 2]
+        assert response.json()["releases"][0]["id"] == 2
         assert len(sent) == 2

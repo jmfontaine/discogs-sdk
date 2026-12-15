@@ -5,7 +5,7 @@ import time
 
 if True:  # ASYNC
     import asyncio
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from functools import cached_property
@@ -214,7 +214,7 @@ class AsyncDiscogs(BaseClient):
         url: str,
         *,
         json: dict[str, Any] | None = None,
-        params: dict[str, Any] | None = None,
+        params: Mapping[str, Any] | None = None,
         files: dict[str, Any] | None = None,
         cacheable: bool = True,
         parse: None = None,
@@ -227,7 +227,7 @@ class AsyncDiscogs(BaseClient):
         url: str,
         *,
         json: dict[str, Any] | None = None,
-        params: dict[str, Any] | None = None,
+        params: Mapping[str, Any] | None = None,
         files: dict[str, Any] | None = None,
         cacheable: bool = True,
         parse: Callable[[Any], _T],
@@ -239,7 +239,7 @@ class AsyncDiscogs(BaseClient):
         url: str,
         *,
         json: dict[str, Any] | None = None,
-        params: dict[str, Any] | None = None,
+        params: Mapping[str, Any] | None = None,
         files: dict[str, Any] | None = None,
         cacheable: bool = True,
         parse: Callable[[Any], Any] | None = None,
