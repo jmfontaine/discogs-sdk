@@ -18,6 +18,7 @@ import contextlib
 import os
 import time
 from collections.abc import Callable
+from typing import NoReturn
 
 import pytest
 
@@ -142,7 +143,7 @@ def _empty_folder(folder, releases, copies: list[tuple[int, int]]) -> None:
         )
 
 
-def unavailable(reason: str) -> None:
+def unavailable(reason: str) -> NoReturn:
     """Skip locally, fail on GitHub Actions.
 
     A leftover this suite cannot claim means the test stops running. Locally

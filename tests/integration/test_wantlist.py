@@ -7,6 +7,14 @@ untagged entry belongs to the account owner and is left alone. The one gap is a
 run that dies between the create and the tagging update; that entry stays
 untagged, and the next run skips this test rather than touch it.
 
+Not finding the release in the scan before the create proves it absent only
+when that scan saw every want: a listing still catching up after a write can
+count a want it does not show. So that scan fetches one page at a time, checks
+each against the first, and the test writes only when the distinct wants listed
+match the count; anything else skips it, or fails it on GitHub Actions, before
+any write. Finding its own tagged want needs no such check, so that scan stops
+there.
+
 The wantlist has no read for a single want, so finding one means scanning the
 listing. The test scans once before the create, then polls with one request per
 attempt until the count rises, and scans again to confirm. The count can rise
@@ -38,18 +46,74 @@ FULL_PAGE = 100
 ATTEMPTS = 6
 
 
+def find_want(wantlist) -> tuple[Want | None, int | None, int, str | None]:
+    """Look for ``CRUD_RELEASE_ID`` in the wantlist, one page at a time.
+
+    Returns the want if listed, the count (page 1's, or that of the page
+    listing the want when it reports one), the pages fetched,
+    and, when the want is not listed, why the scan cannot prove it absent
+    (``None`` when it can). Each page is fetched on its own, so an empty one
+    shows its count too, where iteration would skip it. A page's wants are
+    searched first: finding the want needs no proof. Then the page must carry
+    its own number and page 1's size, count and page total, list no more wants
+    than its size, and link onward only if pages follow; the scan stops at the
+    first that does not.
+    """
+    first = wantlist.list(page=1, per_page=FULL_PAGE).fetch()
+    count, size = first.total_items, first.per_page
+    expected = (size, count, first.total_pages)
+    others: set[int] = set()  # distinct wants listed, ours excluded
+    number, page = 1, first
+    while True:
+        for want in page.items:
+            if want.id == CRUD_RELEASE_ID:
+                # The count on the page that lists it is the latest one.
+                latest = count if page.total_items is None else page.total_items
+                return want, latest, number, None
+            others.add(want.id)
+        if count is None or size is None or size <= 0:
+            reason = f"page 1 reported {count} wants, {size} per page"
+            return None, count, number, reason
+        pages = math.ceil(count / size)
+        # An empty wantlist may report one page or none.
+        if first.total_pages not in (pages, max(pages, 1)):
+            reason = (
+                f"page 1 reported {first.total_pages} pages for {count} wants, "
+                f"{size} per page"
+            )
+            return None, count, number, reason
+        links_on = bool(page.urls.get("next"))
+        if (
+            (page.page, page.per_page, page.total_items, page.total_pages)
+            != (number, *expected)
+            or len(page.items) > size
+            or links_on != (number < pages)
+        ):
+            reason = (
+                f"page {number} reported page {page.page}, {page.per_page} per "
+                f"page, {page.total_items} wants and {page.total_pages} pages "
+                f"{'with' if links_on else 'without'} a next link and listed "
+                f"{len(page.items)} wants, where page 1 reported {size} per "
+                f"page, {count} wants and {first.total_pages} pages"
+            )
+            return None, count, number, reason
+        if number >= pages:
+            break
+        number += 1
+        page = wantlist.list(page=number, per_page=FULL_PAGE).fetch()
+    if len(others) != count:
+        reason = f"it listed {len(others)} distinct wants against a count of {count}"
+        return None, count, number, reason
+    return None, count, number, None
+
+
 class TestWantlistCRUD:
     """Create/list/delete cycle for a want this test owns."""
 
     def test_add_list_delete(self, client, username):
         wantlist = client.users.get(username).wantlist
-        reads = 0  # wantlist GETs, counted from the pages each listing fetched
-
-        scan = wantlist.list(per_page=FULL_PAGE)
-        existing = next((want for want in scan if want.id == CRUD_RELEASE_ID), None)
-        reads += scan.page or 1
-        before = scan.total_items
-        assert before is not None, "the wantlist listing carried no item count"
+        # wantlist GETs, counted from the pages each listing fetched
+        existing, before, reads, incomplete = find_want(wantlist)
         # A want the owner added carries their own notes and rating. Adding it
         # again would overwrite them, so leave it untouched. A tagged one is
         # debris from a killed run, and the create below simply overwrites it.
@@ -57,6 +121,19 @@ class TestWantlistCRUD:
             unavailable(
                 f"Release {CRUD_RELEASE_ID} is in the wantlist without this suite's "
                 "tag, so it belongs to the account owner; refusing to modify it"
+            )
+        if before is None:
+            unavailable(
+                "The wantlist listing carried no item count, so neither the scan "
+                "nor the reads can be checked; refusing to write"
+            )
+        # Not finding the want proves it absent only if the scan saw every want:
+        # a listing still catching up after a write can count a want it does not
+        # show, and that want may be the owner's.
+        if incomplete is not None:
+            unavailable(
+                f"The wantlist scan cannot show release {CRUD_RELEASE_ID} absent: "
+                f"{incomplete}; refusing to write"
             )
         # Overwriting the debris leaves the count where it was.
         expected = before if existing is not None else before + 1
