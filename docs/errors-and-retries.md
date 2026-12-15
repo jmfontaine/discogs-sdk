@@ -148,7 +148,7 @@ with that 2xx status: Discogs accepted the request, so the job probably exists. 
 it with `exports.list()` or `uploads.list()` instead of submitting again.
 
 Only a 2xx response is a success. Any other final status, a redirect or
-`304 Not Modified` included, raises `DiscogsAPIError` with that status, and a write
+`304 Not Modified` included, raises `DiscogsAPIError` with that status, and the SDK
 never follows a redirect (see [Custom HTTP clients](http-clients.md)).
 
 `str(exc)` on a `DiscogsAPIError` is a short summary, `"<status>: <message>"`. The

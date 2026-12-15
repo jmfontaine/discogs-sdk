@@ -148,7 +148,7 @@ class Discogs(BaseClient):
                 one. It keeps its transport configuration and its lifecycle:
                 ``close()`` never closes it. SDK credentials, User-Agent and
                 media type are applied per request without mutating its defaults,
-                and its own auth cannot replace them. A write never follows a
+                and its own auth cannot replace them. No request follows a
                 redirect, whatever its ``follow_redirects``. With no SDK
                 credentials its authentication is preserved and its responses are
                 not cached, because the SDK cannot tell whose account they belong
@@ -278,12 +278,13 @@ class Discogs(BaseClient):
             # request, so it cannot overwrite the Authorization header we set.
             # Omitted entirely when unauthenticated, preserving custom-client auth.
             kwargs["auth"] = None
-        if method.upper() in _WRITE_METHODS:
-            # A write never follows a redirect, whatever an injected client says:
-            # the next hop would be sent after the first may have committed, and a
-            # transport failure there would be retried as if nothing was sent.
-            # The redirect itself then raises below, like any non-2xx answer.
-            kwargs["follow_redirects"] = False
+        # No request follows a redirect, whatever an injected client says. A
+        # write's next hop would be sent after the first may have committed, and a
+        # transport failure there would be retried as if nothing was sent. A
+        # read's next hop is a send no attempt counts, so it would slip past a
+        # request budget and the request event. The redirect itself then raises
+        # below, like any non-2xx answer.
+        kwargs["follow_redirects"] = False
         # An injected client may carry its own authentication that the SDK
         # cannot identify, so its responses must not be shared across clients.
         use_cache = (

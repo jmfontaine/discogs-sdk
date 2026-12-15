@@ -531,6 +531,24 @@ class TestNon2xxIsNeverASuccess:
         assert export.call_count == 1
         assert receipt.call_count == 0
 
+    async def test_redirected_read_is_not_followed_by_a_following_client(self):
+        events = []
+        with mock_router(assert_all_called=False) as router:
+            release = router.get("/releases/352665").respond(
+                301, headers={"Location": "/releases/1"}
+            )
+            target = router.get("/releases/1").respond(200, json=make_release(id=1))
+            async with httpx2.AsyncClient(follow_redirects=True) as custom:
+                client = AsyncDiscogs(
+                    token="test-token", http_client=custom, on_request=events.append
+                )
+                with pytest.raises(DiscogsAPIError) as exc_info:
+                    await client.releases.get(352665)
+
+        self._assert_raised(exc_info.value, events, 301, "GET")
+        assert release.call_count == 1
+        assert target.call_count == 0
+
     async def test_302_on_a_delete_raises(self, client, respx_mock, events):
         respx_mock.delete("/marketplace/listings/1").respond(
             302, headers={"Location": SECRET_LOCATION}

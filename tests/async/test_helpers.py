@@ -6,16 +6,18 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
+import httpx2
 import pytest
 import respx
 
-from discogs_sdk import AsyncDiscogs, DiscogsError, RequestEvent
+from discogs_sdk import AsyncDiscogs, DiscogsAPIError, DiscogsError, RequestEvent
 from discogs_sdk.helpers import async_releases_added_since as releases_added_since
 from tests.conftest import (
     BASE_URL,
     make_paginated_response,
     make_release,
     make_search_result,
+    mock_router,
 )
 
 CUTOFF = datetime(2026, 10, 1, tzinfo=UTC)
@@ -204,6 +206,30 @@ class TestCap:
         assert [r.id for r in result.releases] == [1, 2]
         assert result.complete is False
         assert 3 <= _sends(events) <= 3 + client.max_retries
+
+    async def test_a_redirected_search_raises_within_the_cap(self, events):
+        with mock_router(assert_all_called=False) as router:
+            search = router.get("/database/search").respond(
+                302, headers={"Location": "/moved/search"}
+            )
+            target = router.get("/moved/search").respond(
+                200, json=make_paginated_response("results", [])
+            )
+            # The injected client follows redirects; the SDK must not.
+            async with httpx2.AsyncClient(follow_redirects=True) as custom:
+                client = AsyncDiscogs(
+                    token="test-token",
+                    max_retries=0,
+                    http_client=custom,
+                    on_request=events.append,
+                )
+                with pytest.raises(DiscogsAPIError) as exc_info:
+                    await releases_added_since(client, CUTOFF, max_requests=1)
+
+        assert exc_info.value.status_code == 302
+        assert search.call_count == 1
+        assert target.call_count == 0
+        assert [(e.status_code, e.attempts) for e in events] == [(302, 1)]
 
     async def test_cache_hits_cost_nothing(self, respx_mock):
         events: list[RequestEvent] = []
