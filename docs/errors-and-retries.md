@@ -147,11 +147,15 @@ whose `Location` is missing or does not end in an integer raises `DiscogsAPIErro
 with that 2xx status: Discogs accepted the request, so the job probably exists. Find
 it with `exports.list()` or `uploads.list()` instead of submitting again.
 
+Only a 2xx response is a success. Any other final status, a redirect or
+`304 Not Modified` included, raises `DiscogsAPIError` with that status, and a write
+never follows a redirect (see [Custom HTTP clients](http-clients.md)).
+
 `str(exc)` on a `DiscogsAPIError` is a short summary, `"<status>: <message>"`. The
 message is the body's `message` when that is a non-empty string, otherwise the body
 itself, cut to 500 characters so a gateway error page does not flood logs; the errors
-above that the SDK raises on a 2xx describe the problem instead. The full payload
-stays in `exc.response_body`.
+above that the SDK raises on a 2xx, and those for a 1xx or 3xx status, describe the
+problem instead. The full payload stays in `exc.response_body`.
 
 Every SDK exception survives `pickle`, `copy.copy` and `copy.deepcopy` with its
 attributes (`status_code`, `response_body`, `retry_after`, `retry_after_seconds`,

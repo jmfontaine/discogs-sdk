@@ -120,11 +120,12 @@ class CacheError(DiscogsError):
 
 
 class DiscogsAPIError(DiscogsError):
-    """HTTP error returned by the Discogs API.
+    """HTTP error returned by the Discogs API: any final status outside 2xx.
 
     ``str(exc)`` is a bounded summary, ``"<status_code>: <message>"``: the message is
     the body's ``message`` when that is a non-empty string, otherwise the body
-    itself, cut to 500 characters. ``response_body`` holds the full payload.
+    itself, cut to 500 characters. For a 1xx or 3xx status it is a fixed
+    description instead. ``response_body`` holds the full payload.
 
     The SDK always sets ``method`` and ``url``, so an error raised mid-pagination or
     inside a loop names the request that failed. All three request attributes are

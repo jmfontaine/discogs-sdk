@@ -27,6 +27,7 @@ from tests.conftest import (
     make_artist_release,
     make_paginated_response,
     make_release,
+    mock_router,
 )
 
 RATELIMIT_HEADERS = {
@@ -479,3 +480,103 @@ class TestRateLimitErrorRetryAfterSeconds:
 
         assert exc_info.value.retry_after == header
         assert exc_info.value.retry_after_seconds == 0.0
+
+
+# A Location carrying a credential, which no error message may quote.
+SECRET_LOCATION = f"{BASE_URL}/receipt/52?token=leaked"
+
+
+class TestNon2xxIsNeverASuccess:
+    """A redirect or a 304 raises, and a write never follows a redirect."""
+
+    @staticmethod
+    def _assert_raised(exc, events, status, method):
+        assert type(exc) is DiscogsAPIError
+        assert exc.status_code == status
+        assert exc.method == method
+        assert str(exc).startswith(f"{status}: Unexpected status {status} (")
+        assert "leaked" not in str(exc)
+        assert [(e.status_code, e.attempts, e.source) for e in events] == [
+            (status, 1, "network")
+        ]
+
+    @pytest.fixture
+    def events(self):
+        return []
+
+    @pytest.fixture
+    def client(self, respx_mock, events):
+        return AsyncDiscogs(token="test-token", max_retries=0, on_request=events.append)
+
+    async def test_redirected_write_is_sent_once_through_a_following_client(self):
+        events = []
+        with mock_router(assert_all_called=False) as router:
+            export = router.post("/inventory/export").respond(
+                303, headers={"Location": "/receipt/52"}
+            )
+            receipt = router.get("/receipt/52").mock(
+                side_effect=httpx2.ConnectError("Connection refused")
+            )
+            async with httpx2.AsyncClient(follow_redirects=True) as custom:
+                client = AsyncDiscogs(
+                    token="test-token",
+                    max_retries=1,
+                    http_client=custom,
+                    on_request=events.append,
+                )
+                with pytest.raises(DiscogsAPIError) as exc_info:
+                    await client.exports.request()
+
+        self._assert_raised(exc_info.value, events, 303, "POST")
+        assert export.call_count == 1
+        assert receipt.call_count == 0
+
+    async def test_302_on_a_delete_raises(self, client, respx_mock, events):
+        respx_mock.delete("/marketplace/listings/1").respond(
+            302, headers={"Location": SECRET_LOCATION}
+        )
+
+        with pytest.raises(DiscogsAPIError) as exc_info:
+            await client.marketplace.listings.delete(1)
+
+        self._assert_raised(exc_info.value, events, 302, "DELETE")
+
+    async def test_303_on_an_export_request_returns_no_job_id(
+        self, client, respx_mock, events
+    ):
+        respx_mock.post("/inventory/export").respond(
+            303, headers={"Location": f"{BASE_URL}/inventory/export/52"}
+        )
+
+        with pytest.raises(DiscogsAPIError) as exc_info:
+            await client.exports.request()
+
+        self._assert_raised(exc_info.value, events, 303, "POST")
+
+    async def test_302_on_a_download_returns_no_page(self, client, respx_mock, events):
+        respx_mock.get("/inventory/export/52/download").respond(
+            302,
+            html=f'<a href="{SECRET_LOCATION}">Found</a>',
+            headers={"Location": SECRET_LOCATION},
+        )
+
+        with pytest.raises(DiscogsAPIError) as exc_info:
+            await client.exports.download(52)
+
+        self._assert_raised(exc_info.value, events, 302, "GET")
+
+    async def test_304_on_an_export_status_raises(self, client, respx_mock, events):
+        respx_mock.get("/inventory/export/52").respond(304)
+
+        with pytest.raises(DiscogsAPIError) as exc_info:
+            await client.exports.get(52)
+
+        self._assert_raised(exc_info.value, events, 304, "GET")
+
+    async def test_304_on_an_upload_status_raises(self, client, respx_mock, events):
+        respx_mock.get("/inventory/upload/52").respond(304)
+
+        with pytest.raises(DiscogsAPIError) as exc_info:
+            await client.uploads.get(52)
+
+        self._assert_raised(exc_info.value, events, 304, "GET")
