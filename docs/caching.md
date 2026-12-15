@@ -87,11 +87,12 @@ except CacheError as exc:
 ```
 
 The SQLite database holds the full bodies of your private responses (identity, orders with buyer addresses,
-collection), so put `cache_dir` somewhere only you can read, such as `~/.cache/my-app`, never a shared path like
-`/tmp`. A directory the cache creates is private (`0o700`) and `cache.db` is `0o600`; on POSIX, an existing `cache.db`
-or sidecar that is a symlink, not a regular file, or belongs to another user is refused with `CacheError`, chained to a
-`PermissionError`, when the cache opens. Entries keep only the `Content-Type`, `ETag` and
-`Last-Modified` response headers.
+collection), so put `cache_dir` somewhere only you can read, such as `Path.home() / ".cache" / "my-app"`, never a shared
+path like `/tmp`. `cache_dir` is used as given, so `~` is not expanded: the string `"~/.cache/my-app"` creates a
+directory named `~` inside the current working directory. A directory the cache creates is private (`0o700`) and
+`cache.db` is `0o600`; on POSIX, an existing `cache.db` or sidecar that is a symlink, not a regular file, or belongs to
+another user is refused with `CacheError`, chained to a `PermissionError`, when the cache opens. Entries keep only the
+`Content-Type`, `ETag` and `Last-Modified` response headers.
 
 `client.no_cache()` bypasses the cache for the current execution context. Scopes nest, the previous state is
 restored even when the block raises, and each context carries its own scope, so leaving it in one thread or task
