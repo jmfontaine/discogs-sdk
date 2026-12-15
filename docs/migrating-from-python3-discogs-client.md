@@ -82,12 +82,13 @@ data attribute access sends the GET, and that is where `NotFoundError` is raised
 attribute access. With `AsyncDiscogs`, `await` the proxy instead. See
 [Behaviors to know](getting-started.md#lazy-loading).
 
-**`fetch()` or iteration instead of `.page(n)`.** A listing has no `.page(n)`, `.pages` or `.count`, and no `len()`
-or indexing. For one page, create the listing with `page=n` and call `fetch()`, as above: it costs exactly one logical
-GET and returns that page's `items` without following the next link. For every result, iterate the listing instead,
-and `break` once you have enough: iteration requests the next page as soon as the current one runs out, and each
-network attempt counts against the rate limit. `per_page` sets the page size, and `total_items`/`total_pages` are
-filled in once the first page arrives. With `AsyncDiscogs`, `await listing.fetch()` and iterate with `async for`. See
+**`fetch()` or iteration instead of `.page(n)`.** A paginated result (what `search()` or a paginated `.list()` returns)
+has no `.page(n)`, `.pages` or `.count`, and no `len()` or indexing. For one page, create it with `page=n` and call
+`fetch()`, as above: it costs exactly one logical GET and returns that page's `items` without following the next
+link. For every result, iterate the paginated result instead, and `break` once you have enough: iteration requests
+the next page as soon as the current one runs out, and each network attempt counts against the rate limit.
+`per_page` sets the page size, and `total_items`/`total_pages` are filled in once the first page arrives. With
+`AsyncDiscogs`, `await` the `fetch()` call and iterate with `async for`. See
 [Pagination](pagination.md#fetching-one-page).
 
 ```python
