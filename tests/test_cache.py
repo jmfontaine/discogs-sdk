@@ -84,6 +84,108 @@ class TestMemoryCache:
         cache.close()  # should not raise
 
 
+class TestSQLiteCacheMalformedRows:
+    """A row that holds no usable entry is logged, dropped and missed."""
+
+    @pytest.mark.parametrize(
+        ("column", "expression", "value"),
+        [
+            ("headers", "?", "{not json"),
+            ("headers", "?", "[]"),
+            ("headers", "?", '{"content-type": 1}'),
+            ("headers", "?", "[" * 100_000),
+            ("headers", "?", b'{"content-type": "application/json"}'),
+            ("headers", "CAST(? AS TEXT)", b"\xff"),
+            ("headers", "CAST(? AS TEXT)", b'{"etag": "\xed\xa0\x80"}'),
+            ("headers", "?", '{"etag": "\u00e9"}'),
+            ("body", "?", '{"id": 1}'),
+            ("body", "CAST(? AS TEXT)", b"\xff"),
+            ("status", "?", "OK"),
+            ("status", "CAST(? AS TEXT)", b"\xff"),
+            ("expires_at", "?", "never"),
+        ],
+        ids=[
+            "headers-not-json",
+            "headers-not-a-mapping",
+            "header-not-a-string",
+            "headers-nested-too-deep",
+            "headers-as-blob",
+            "headers-not-utf8-text",
+            "header-with-a-lone-surrogate",
+            "header-not-ascii",
+            "body-as-text",
+            "body-not-utf8-text",
+            "status-not-a-number",
+            "status-not-utf8-text",
+            "expiry-not-a-number",
+        ],
+    )
+    def test_malformed_row_is_a_logged_miss_and_dropped(
+        self, tmp_path, caplog, column, expression, value
+    ):
+        caplog.set_level(logging.WARNING, logger="discogs_sdk")
+        cache = SQLiteCache(ttl=60, cache_dir=tmp_path)
+        cache.set("GET:http://x/1", 200, {"content-type": "application/json"}, b"{}")
+        cache.set("GET:http://x/2", 200, {}, b"ok")
+        with sqlite3.connect(tmp_path / "cache.db") as db:
+            db.execute(
+                f"UPDATE cache_entries SET {column} = {expression} WHERE key = ?",
+                (value, "GET:http://x/1"),
+            )
+        db.close()
+        for _ in range(2):
+            assert cache.get("GET:http://x/1") is None
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert "malformed" in warnings[0].getMessage()
+        with sqlite3.connect(tmp_path / "cache.db") as db:
+            keys = [row[0] for row in db.execute("SELECT key FROM cache_entries")]
+        db.close()
+        assert keys == ["GET:http://x/2"]
+        assert cache.get("GET:http://x/2") == (200, {}, b"ok")
+        cache.close()
+
+    def test_row_replaced_before_the_drop_is_kept(self, tmp_path, caplog, monkeypatch):
+        caplog.set_level(logging.WARNING, logger="discogs_sdk")
+        cache = SQLiteCache(ttl=60, cache_dir=tmp_path)
+        cache.set("GET:http://x/1", 200, {}, b"old")
+        with sqlite3.connect(tmp_path / "cache.db") as db:
+            db.execute("UPDATE cache_entries SET headers = '{not json'")
+        db.close()
+        decode_row = _cache._decode_row
+        replaced = False
+
+        def replace_first(*row):
+            # Another cache on the file stores a fresh entry between the read
+            # that found the malformed row and the drop.
+            nonlocal replaced
+            if not replaced:
+                replaced = True
+                other = SQLiteCache(ttl=60, cache_dir=tmp_path)
+                other.set("GET:http://x/1", 200, {}, b"fresh")
+                other.close()
+            return decode_row(*row)
+
+        monkeypatch.setattr(_cache, "_decode_row", replace_first)
+        assert cache.get("GET:http://x/1") == (200, {}, b"fresh")
+        assert not any(r.levelno == logging.WARNING for r in caplog.records)
+        cache.close()
+
+    def test_utf16_database_serves_valid_rows(self, tmp_path):
+        with sqlite3.connect(tmp_path / "cache.db") as db:
+            db.execute("PRAGMA encoding = 'UTF-16le'")
+            db.execute("CREATE TABLE placeholder (x)")
+        db.close()
+        cache = SQLiteCache(ttl=60, cache_dir=tmp_path)
+        cache.set("GET:http://x/1", 200, {"content-type": "application/json"}, b"{}")
+        assert cache.get("GET:http://x/1") == (
+            200,
+            {"content-type": "application/json"},
+            b"{}",
+        )
+        cache.close()
+
+
 class TestSQLiteCache:
     def test_set_get_roundtrip(self, tmp_path):
         cache = SQLiteCache(ttl=60, cache_dir=tmp_path)

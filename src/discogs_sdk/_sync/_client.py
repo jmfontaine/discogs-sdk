@@ -322,11 +322,23 @@ class Discogs(BaseClient):
             lookup_ms = (time.monotonic() - t0) * 1000
             if cached is not None:
                 status, cached_headers, body = cached
-                response = httpx2.Response(
-                    status_code=status, headers=cached_headers, content=body
-                )
                 served = True
-                if parse is not None:
+                if not 200 <= status < 300:
+                    # The SDK stores only a 2xx, so another writer made this
+                    # entry, and serving it would turn an error into a success.
+                    served = False
+                    logger.warning(
+                        "Rejected the cached response for %s %s, whose status %d is not a success; dropping it",
+                        method.upper(),
+                        req.url,
+                        status,
+                    )
+                    self._discard(self._cache, cache_key)
+                else:
+                    response = httpx2.Response(
+                        status_code=status, headers=cached_headers, content=body
+                    )
+                if served and parse is not None:
                     try:
                         parsed = parse(response.json())
                     except Exception as exc:  # noqa: BLE001 - any parse failure
@@ -458,13 +470,28 @@ class Discogs(BaseClient):
                 stored = False
                 # A body that failed to parse would fail on every hit too, so only
                 # one a later hit can use is stored.
+                cache_headers: dict[str, str] | None = None
                 if use_cache and success and (parse_error is None):
-                    assert self._cache is not None  # narrowed by use_cache
                     cache_headers = {
                         k: v
                         for k, v in response.headers.items()
                         if k.lower() in _CACHED_HEADERS
                     }
+                    if not all(
+                        (k.isascii() and v.isascii() for k, v in cache_headers.items())
+                    ):
+                        # The cache keeps headers as decoded strings, and a hit is
+                        # rebuilt as a response from them, which encodes header
+                        # strings as ASCII, so this entry could never be served.
+                        # Not stored at all, rather than stored without the header.
+                        cache_headers = None
+                        logger.debug(
+                            "Not caching %s %s: a response header it keeps is not ASCII",
+                            method.upper(),
+                            response.request.url,
+                        )
+                if cache_headers is not None:
+                    assert self._cache is not None  # narrowed by use_cache
                     try:
                         stored = store_unless_cleared(
                             self._cache,

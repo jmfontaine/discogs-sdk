@@ -281,6 +281,100 @@ class TestInvalidCacheHits:
         assert _body(cache, key) == endpoint.valid
 
 
+def _seed_status(client: Discogs, cache: ResponseCache, status: int) -> str:
+    """Store a valid release body under *status*, as no SDK store ever would."""
+    endpoint = ENDPOINTS["lazy"]
+    key = cache_key(client, endpoint.path)
+    cache.set(
+        key,
+        status,
+        {"content-type": "application/json"},
+        json.dumps(endpoint.valid).encode(),
+    )
+    return key
+
+
+@pytest.fixture(params=["memory", "sqlite", "custom"])
+def any_backend(request, tmp_path):
+    if request.param == "memory":
+        cache: ResponseCache = MemoryCache(ttl=600)
+    elif request.param == "sqlite":
+        cache = SQLiteCache(ttl=600, cache_dir=tmp_path)
+    else:
+        cache = RaisingDeleteCache()
+    yield cache
+    cache.close()
+
+
+class TestErrorStatusHits:
+    """A cache hit whose status is not 2xx is never served as a success."""
+
+    @pytest.mark.parametrize("status", [503, 404, 302])
+    def test_hit_is_logged_dropped_and_refetched(self, any_backend, caplog, status):
+        caplog.set_level(logging.WARNING, logger="discogs_sdk")
+        endpoint = ENDPOINTS["lazy"]
+        events = []
+        with mock_router() as router:
+            route = router.get(endpoint.path).respond(200, json=endpoint.valid)
+            client = Discogs(token="t", cache=any_backend, on_request=events.append)
+            key = _seed_status(client, any_backend, status)
+            assert endpoint.call(client) == endpoint.expected
+            client.close()
+        assert route.call_count == 1
+        assert [(e.source, e.status_code, e.stored) for e in events] == [
+            ("network", 200, True)
+        ]
+        assert any_backend.get(key)[0] == 200
+        assert any(
+            r.levelno == logging.WARNING and f"status {status}" in r.getMessage()
+            for r in caplog.records
+        )
+        if isinstance(any_backend, RaisingDeleteCache):
+            # The refetch replaced the entry, so only this shows the delete.
+            assert "Could not drop a rejected cache entry" in caplog.text
+
+    def test_cache_only_raises_a_miss_and_drops_the_entry(self, backend):
+        endpoint = ENDPOINTS["lazy"]
+        with mock_router(assert_all_called=False) as router:
+            route = router.get(endpoint.path).respond(200, json=endpoint.valid)
+            client = Discogs(token="t", cache=backend)
+            key = _seed_status(client, backend, 503)
+            with client.cache_only(), pytest.raises(CacheMissError):
+                endpoint.call(client)
+            client.close()
+        assert route.call_count == 0
+        assert backend.get(key) is None
+
+
+class TestNonAsciiCachedHeaders:
+    """A response whose kept headers could not be rebuilt on a hit is returned but
+    never stored, so no later hit raises."""
+
+    def test_response_is_returned_and_not_stored(self, backend, caplog):
+        caplog.set_level(logging.DEBUG, logger="discogs_sdk")
+        endpoint = ENDPOINTS["lazy"]
+        events = []
+        with mock_router() as router:
+            route = router.get(endpoint.path).respond(
+                200, json=endpoint.valid, headers=[(b"ETag", b'"\xe9"')]
+            )
+            client = Discogs(token="t", cache=backend, on_request=events.append)
+            for _ in range(2):
+                assert endpoint.call(client) == endpoint.expected
+            key = cache_key(client, endpoint.path)
+            client.close()
+        assert route.call_count == 2
+        assert [(e.source, e.stored) for e in events] == [
+            ("network", False),
+            ("network", False),
+        ]
+        assert backend.get(key) is None
+        assert any(
+            r.levelno == logging.DEBUG and "is not ASCII" in r.getMessage()
+            for r in caplog.records
+        )
+
+
 class TestFailingDelete:
     def test_failed_delete_is_logged_and_the_call_refetches(
         self, tmp_path, caplog, fast_sqlite_busy_timeout
