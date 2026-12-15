@@ -121,7 +121,7 @@ misspelled name raises `TypeError` before any request is made.
 
 Each identifier you pass (username, order id, release id and so on) is sent as a
 single, percent-encoded path segment, so a `/`, `?` or `#` in it cannot reach a
-different endpoint. `"."` and `".."` raise `ValueError` before any request is made.
+different endpoint. An empty string, `"."` and `".."` raise `ValueError` before any request is made.
 
 ## Search
 

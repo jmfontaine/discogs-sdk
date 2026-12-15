@@ -59,7 +59,7 @@ class ReleaseRating(AsyncAPIResource):
     def get(
         self, username: str | None = None
     ) -> CommunityRatingProxy | UserReleaseRatingProxy:
-        if username:
+        if username is not None:
             return UserReleaseRatingProxy(
                 self._client, self._user_path(username), UserReleaseRating
             )

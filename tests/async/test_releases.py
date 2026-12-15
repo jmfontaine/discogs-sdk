@@ -73,6 +73,13 @@ class TestReleaseRating:
         assert isinstance(result, CommunityRating)
         assert result.release_id == 400027
 
+    async def test_none_username_selects_community_rating(self, client, respx_mock):
+        respx_mock.get("/releases/400027/rating").mock(
+            return_value=respx.MockResponse(200, json=make_community_rating())
+        )
+        result = await client.releases.get(400027).rating.get(None)
+        assert isinstance(result, CommunityRating)
+
     async def test_user_rating(self, client, respx_mock):
         respx_mock.get("/releases/400027/rating/trent_reznor").mock(
             return_value=respx.MockResponse(200, json=make_user_release_rating())
@@ -333,8 +340,10 @@ class TestRatingUsernamePathEncoding:
         await client.releases.get(1).rating.delete(username)
         assert route.calls.last.request.url.raw_path == expected
 
-    @pytest.mark.parametrize("username", [".", ".."])
-    async def test_dot_segment_username_is_rejected(self, client, respx_mock, username):
+    @pytest.mark.parametrize("username", ["", ".", ".."])
+    async def test_empty_or_dot_segment_username_is_rejected(
+        self, client, respx_mock, username
+    ):
         rating = client.releases.get(1).rating
         with pytest.raises(ValueError, match="path segment"):
             rating.get(username)

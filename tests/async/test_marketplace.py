@@ -328,6 +328,11 @@ class TestMarketplaceFee:
         assert isinstance(result, Fee)
         assert result.currency == "EUR"
 
+    def test_fee_with_empty_currency_is_rejected(self, client, respx_mock):
+        with pytest.raises(ValueError, match="path segment"):
+            client.marketplace.fee.get(price=10.0, currency="")  # ty: ignore[invalid-argument-type]
+        assert respx_mock.calls.call_count == 0
+
 
 class TestListingModel:
     async def test_required_fields(self, client, respx_mock):
@@ -439,8 +444,10 @@ class TestOrderIdPathEncoding:
         path = route.calls.last.request.url.raw_path.partition(b"?")[0]
         assert path == b"/marketplace/orders/1%2Fmessages%3Fx%23/messages"
 
-    @pytest.mark.parametrize("order_id", [".", ".."])
-    async def test_dot_segment_order_id_is_rejected(self, client, respx_mock, order_id):
+    @pytest.mark.parametrize("order_id", ["", ".", ".."])
+    async def test_empty_or_dot_segment_order_id_is_rejected(
+        self, client, respx_mock, order_id
+    ):
         with pytest.raises(ValueError, match="path segment"):
             client.marketplace.orders.get(order_id)
         with pytest.raises(ValueError, match="path segment"):

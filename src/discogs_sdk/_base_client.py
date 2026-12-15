@@ -115,12 +115,13 @@ def path_segment(value: str | float) -> str:
     """*value* as one percent-encoded URL path segment.
 
     Every reserved character is encoded, so ``/``, ``?`` and ``#`` in an identifier
-    can never select a different endpoint. ``.`` and ``..`` are rejected with
-    ``ValueError``: they survive encoding unchanged, and HTTP clients collapse them
-    before sending.
+    can never select a different endpoint. The empty string, ``.`` and ``..`` are
+    rejected with ``ValueError``: an empty segment leaves the identifier out of the
+    path (``/users//wants``, ``/inventory/export/``), and the dot segments survive
+    encoding unchanged and are collapsed by HTTP clients before sending.
     """
     segment = urllib.parse.quote(str(value), safe="")
-    if segment in {".", ".."}:
+    if segment in {"", ".", ".."}:
         raise ValueError(f"{value!r} is not a valid URL path segment")
     return segment
 
