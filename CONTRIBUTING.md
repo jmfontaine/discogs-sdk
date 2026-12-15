@@ -72,7 +72,7 @@ just generate-endpoints    # Generate docs/endpoints.md from the SDK sources, th
 just generate-skill-refs   # Copy docs pages into the agent skill's references/
 
 # Against the git-ignored API reference copy in reference/discogs_api/ (never run in CI)
-just endpoints-coverage    # Check the SDK's routes and the documented payloads against reference/discogs_api/
+just endpoints-coverage    # Check the SDK's endpoints and the documented payloads against reference/discogs_api/
 just update-api-docs       # Compare reference/discogs_api/ with the official reference (--diff, --check, --write)
 
 # Against the live Discogs API (not part of pull request CI)
@@ -124,8 +124,10 @@ resource is never left out silently.
 
 `just endpoints-coverage` runs two checks against the local API reference in `reference/discogs_api/`:
 
-- **Routes.** It fails on a documented route the SDK never reaches and on a route the SDK calls that the reference does
-  not document. It checks routes only — not query or body parameters, which the reference describes in prose.
+- **Endpoints.** It compares HTTP method and route pairs, so a path the SDK still reaches with another method does not
+  hide a missing operation. It fails on a documented pair the SDK never sends and on a pair the SDK sends that the
+  reference does not document. It checks methods and routes only — not query or body parameters, which the reference
+  describes in prose.
 - **Payloads.** Every JSON example in the reference must be claimed by an `Example` in `tests/documented_payloads.py`
   (a payload, envelope or error), and no two payloads may claim the same example at the same path. A claimed payload
   must have the example's keys, give or take the `extra_keys` it declares; dynamic payloads, envelopes and errors are
