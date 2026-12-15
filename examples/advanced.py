@@ -21,6 +21,7 @@ none of them can be undone by the example.
 """
 
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -284,11 +285,14 @@ if WRITES:
             break
 
     if not finished:
-        client.close()
-        raise SystemExit(
+        print(
             f"Export #{export_id} has not finished; download it later with "
-            f"client.exports.download({export_id})."
+            f"client.exports.download({export_id}).",
+            file=sys.stderr,
         )
+        client.close()
+        # Stop without an error status: no poll reported the export finished.
+        sys.exit(0)
 
     # Download the CSV into a new file named for the export, never over an
     # existing file.
