@@ -140,8 +140,8 @@ How to run the tests is in [CONTRIBUTING.md](CONTRIBUTING.md#testing). The invar
   its routes and expected sequence there. A write in an example runs only under `WRITES` (that variable set to
   `1`), prints what it changes before it runs, and removes whatever it creates that can be removed, from a
   `finally` when other steps run in between. The tests enforce that a run without the variable sends only reads
-  and that a failed edit still sends its cleanup. They discard what an example prints to standard output, so only
-  review checks that each write states its change first
+  and that a failed edit still sends its cleanup. They check the database example's output for missing counts and
+  prices. Review still checks that each write states its change first
 - `tests/test_doc_examples.py` runs every ` ```python ` block in README.md and `docs/**/*.md`, in order, one
   namespace per document (pre-seeded with `client = Discogs(token="test")`), under a strict respx router with
   home and the working directory in a temporary directory. `DOC_ROUTES` there lists the routes each document's
