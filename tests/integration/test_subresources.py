@@ -2,10 +2,17 @@
 
 import pytest
 
+from discogs_sdk import NotFoundError, Price
 from discogs_sdk.models.artist import ArtistRelease
 from discogs_sdk.models.label import LabelRelease
 from discogs_sdk.models.master import MasterVersion
-from tests.integration.conftest import ARTIST_ID, LABEL_ID, MASTER_ID, RELEASE_ID
+from tests.integration.conftest import (
+    ARTIST_ID,
+    LABEL_ID,
+    MASTER_ID,
+    RELEASE_ID,
+    unavailable,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -48,11 +55,12 @@ class TestReleaseCommunityRating:
 class TestReleaseStats:
     def test_get_release_stats(self, client):
         result = client.releases.get(RELEASE_ID).stats.get()
-        # The stats endpoint returns null for num_have/num_want with personal
-        # tokens (only OAuth consumer-key apps get real values). Just verify
-        # the response parses and the fields exist.
-        assert hasattr(result, "num_have")
-        assert hasattr(result, "num_want")
+        # The reference documents {"num_have": ..., "num_want": ...}, but the
+        # live endpoint sends neither key. Recorded on 2026-12-15 with a
+        # personal token, the whole body was {"is_offensive": false}. Pin that
+        # shape, so a change to what Discogs sends fails the scheduled run.
+        assert set(result.raw) == {"is_offensive"}, result.raw
+        assert isinstance(result.raw["is_offensive"], bool)
 
 
 class TestReleaseMarketplaceStats:
@@ -64,6 +72,21 @@ class TestReleaseMarketplaceStats:
 class TestReleasePriceSuggestions:
     def test_get_price_suggestions(self, client):
         result = client.releases.get(RELEASE_ID).price_suggestions.get()
-        # PriceSuggestions uses extra="allow" for dynamic condition keys.
-        # At minimum, the object should resolve without error.
-        assert result is not None
+        # The proxy is lazy: reading `conditions` sends the request. Discogs
+        # serves suggestions only to an account that has filled out its seller
+        # settings, and answers 404 with this message otherwise (recorded on
+        # 2026-12-15). Only this refusal can skip the test locally. On GitHub
+        # Actions it must fail so the scheduled run cannot lose price coverage.
+        try:
+            conditions = result.conditions
+        except NotFoundError as exc:
+            assert exc.response_body == {
+                "message": "You must fill out your seller settings first."
+            }, exc.response_body
+            unavailable("the account has no seller settings, so no prices to check")
+        # The reference allows an empty object when no suggestion exists.
+        for condition, price in conditions.items():
+            assert isinstance(condition, str)
+            assert isinstance(price, Price)
+            assert isinstance(price.value, float)
+            assert isinstance(price.currency, str)
