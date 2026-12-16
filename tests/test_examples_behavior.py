@@ -12,10 +12,8 @@ example relies on.
 
 from __future__ import annotations
 
-import contextlib
 import email
 import email.policy
-import io
 import json
 import runpy
 import time
@@ -28,7 +26,7 @@ import pytest
 import respx
 from respx.router import MockRouter
 
-from discogs_sdk import AsyncDiscogs, Discogs, DiscogsAPIError
+from discogs_sdk import AsyncDiscogs, Discogs, DiscogsAPIError, NotFoundError
 from tests.conftest import (
     EXAMPLES_DIR,
     make_artist,
@@ -58,6 +56,7 @@ from tests.conftest import (
     make_user,
     make_user_release_rating,
     make_want,
+    mock_router,
     recording_init,
 )
 
@@ -150,7 +149,7 @@ def _sent(router: MockRouter) -> list[Sent]:
 
 @pytest.fixture
 def run_example(monkeypatch) -> Callable[..., None]:
-    """Run ``examples/<name>`` as a script with a fake token and silenced stdout.
+    """Run ``examples/<name>`` as a script with a fake token.
 
     The writes stay off unless ``writes=True`` sets ``DISCOGS_EXAMPLE_WRITES=1``.
     Every ``Discogs`` the script builds must be closed by the time it returns
@@ -166,8 +165,7 @@ def run_example(monkeypatch) -> Callable[..., None]:
         else:
             monkeypatch.delenv(WRITES_ENV, raising=False)
         try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                runpy.run_path(str(EXAMPLES_DIR / name))
+            runpy.run_path(str(EXAMPLES_DIR / name))
         except SystemExit:
             _assert_closed(name)
             raise
@@ -702,7 +700,13 @@ class TestMarketplaceExample:
 USER_RATING = "/releases/352665/rating/your_username"
 
 
-def _route_database(router: MockRouter, *, my_rating: int) -> None:
+def _route_database(
+    router: MockRouter,
+    *,
+    my_rating: int,
+    stats: dict[str, Any] | None = None,
+    prices: respx.MockResponse | None = None,
+) -> None:
     """Route every read of examples/database.py; the user's rating is *my_rating*."""
     router.get("/releases/352665").respond(
         200,
@@ -720,10 +724,14 @@ def _route_database(router: MockRouter, *, my_rating: int) -> None:
             release_id=352665, username="your_username", rating=my_rating
         ),
     )
-    router.get("/releases/352665/stats").respond(200, json=make_release_stats())
-    router.get("/marketplace/price_suggestions/352665").respond(
-        200, json={"Mint (M)": {"currency": "USD", "value": 30.0}}
+    router.get("/releases/352665/stats").respond(
+        200, json=make_release_stats() if stats is None else stats
     )
+    if prices is None:
+        prices = respx.MockResponse(
+            200, json={"Mint (M)": {"currency": "USD", "value": 30.0}}
+        )
+    router.get("/marketplace/price_suggestions/352665").mock(return_value=prices)
     router.get("/marketplace/stats/352665").respond(
         200,
         json={
@@ -780,6 +788,60 @@ class TestDatabaseExample:
         run_example("database.py")
 
         assert _sent(respx_mock) == [*DATABASE_RATING_READS, *DATABASE_OTHER_READS]
+
+    @pytest.mark.parametrize(
+        ("stats", "prices", "counts", "suggestion"),
+        [
+            (
+                {"is_offensive": False},
+                respx.MockResponse(200, json={}),
+                "Have: unavailable, Want: unavailable",
+                "No price suggestions",
+            ),
+            (
+                {"num_have": 0},
+                respx.MockResponse(
+                    200, json={"Very Good (VG)": {"currency": "USD", "value": 6.5}}
+                ),
+                "Have: 0, Want: unavailable",
+                "Very Good (VG): USD 6.5",
+            ),
+            (
+                {"num_want": 0},
+                respx.MockResponse(
+                    404,
+                    json={"message": "You must fill out your seller settings first."},
+                ),
+                "Have: unavailable, Want: 0",
+                "fill out your seller settings",
+            ),
+        ],
+        ids=["no_counts_or_prices", "no_mint_price", "no_seller_settings"],
+    )
+    def test_missing_data_does_not_stop_later_reads(
+        self, respx_mock, run_example, capsys, stats, prices, counts, suggestion
+    ):
+        _route_database(respx_mock, my_rating=0, stats=stats, prices=prices)
+
+        run_example("database.py")
+
+        output = capsys.readouterr().out
+        assert counts in output
+        assert suggestion in output
+        assert _sent(respx_mock) == [*DATABASE_RATING_READS, *DATABASE_OTHER_READS]
+
+    def test_unrelated_price_error_propagates(self, run_example):
+        with mock_router(assert_all_called=False) as router:
+            _route_database(
+                router,
+                my_rating=0,
+                prices=respx.MockResponse(404, json={"message": "Release not found"}),
+            )
+
+            with pytest.raises(NotFoundError, match="Release not found"):
+                run_example("database.py")
+
+            assert _sent(router) == [*DATABASE_RATING_READS, *DATABASE_OTHER_READS[:2]]
 
     def test_requests(self, respx_mock, run_example):
         _route_database(respx_mock, my_rating=0)

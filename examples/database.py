@@ -16,7 +16,7 @@ is left as it is.
 
 import os
 
-from discogs_sdk import Discogs
+from discogs_sdk import Discogs, NotFoundError
 
 # The writes below run only when DISCOGS_EXAMPLE_WRITES is "1".
 WRITES = os.environ.get("DISCOGS_EXAMPLE_WRITES") == "1"
@@ -54,15 +54,30 @@ else:
     # Remove your rating.
     client.releases.get(352665).rating.delete(username="your_username")
 
-# Release stats — num_have / num_want (requires auth for full data).
-stats = client.releases.get(352665).stats.get()
-print(f"Have: {stats.num_have}, Want: {stats.num_want}")
+# Discogs can omit either count, even on an authenticated request.
+stats = release.stats.get()
+have = stats.num_have
+want = stats.num_want
+print(
+    f"Have: {have if have is not None else 'unavailable'}, "
+    f"Want: {want if want is not None else 'unavailable'}"
+)
 
-# Price suggestions (requires auth).
-prices = client.releases.get(352665).price_suggestions.get()
-print(prices["Mint (M)"].value)  # bracket access by condition name
-for condition, price in prices.conditions.items():
-    print(f"  {condition}: {price.currency} {price.value}")
+# Price suggestions require seller settings. Discogs may have prices for
+# only some conditions, or none at all.
+try:
+    prices = release.price_suggestions.get().conditions
+except NotFoundError as exc:
+    if exc.response_body != {
+        "message": "You must fill out your seller settings first."
+    }:
+        raise
+    print("Skipping price suggestions: fill out your seller settings first.")
+else:
+    if not prices:
+        print("No price suggestions for this release.")
+    for condition, price in prices.items():
+        print(f"  {condition}: {price.currency} {price.value}")
 
 # Marketplace stats for a release.
 market = client.releases.get(352665).marketplace_stats.get()
