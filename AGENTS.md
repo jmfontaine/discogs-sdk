@@ -57,7 +57,10 @@ Such a directive anywhere other than directly after a docstring fails generation
 
 ### Shared Base (`_base_client.py`)
 
-All non-I/O client logic lives in `_base_client.py`: `BaseClient` holds URL building, header construction, auth and retry calculation; the module-level `raise_for_response` maps error statuses to exceptions for both clients and the OAuth helpers. Both client classes inherit from `BaseClient`.
+Both clients inherit URL building, header construction, auth and retry calculation from `BaseClient`.
+`raise_for_response` accepts only 2xx and maps other statuses to exceptions for both clients and the OAuth helpers.
+Keep automatic redirects off in `_send()`, even for injected clients: a second hop could repeat a write or spend
+a request outside the caller's budget.
 
 ### Lazy Loading
 
@@ -70,6 +73,13 @@ Resources inherit from `AsyncAPIResource` (or `SyncAPIResource`), which provides
 API conventions: `.get(id)` for fetch, `.list()` for paginated lists, `.create()` for POST/PUT, `.update()` for POST, `.delete()` for DELETE.
 
 Every caller-supplied value in a request path, `int` ids included, goes through `path_segment()` (`_base_client.py`), which percent-encodes it with `safe=""` and rejects the empty string, `"."` and `".."`. Store the raw identifier on resources and proxies and encode where the path is built, so a chained sub-resource encodes it exactly once.
+
+### Cache Invalidation
+
+Use `client.clear_cache()` or the same `clear_fenced()` path as a successful write. Calling the backend's `clear()`
+directly lets a read already in flight put stale data back. Clients using the same SQLite file coordinate clears
+within one process, not across processes. After a successful async write, finish the clear attempt before propagating
+cancellation. See [Caching](docs/caching.md).
 
 ### Pagination
 
@@ -86,7 +96,9 @@ assumes.
 
 ### Auth
 
-Three modes: personal token, consumer key/secret, OAuth 1.0a. Credentials resolve via: constructor arg > env var. OAuth helpers live in `src/discogs_sdk/oauth.py` (public API).
+Three modes: personal token, consumer key/secret, OAuth 1.0a. Only `None` lets a constructor argument fall back to
+the environment. An explicit `""` raises `ValueError`; an empty environment variable counts as unset. OAuth helpers
+live in `src/discogs_sdk/oauth.py` (public API).
 
 Env vars: `DISCOGS_TOKEN`, `DISCOGS_CONSUMER_KEY`, `DISCOGS_CONSUMER_SECRET`, `DISCOGS_ACCESS_TOKEN`, `DISCOGS_ACCESS_TOKEN_SECRET`.
 
@@ -233,7 +245,19 @@ local files. After a refresh, `just endpoints-coverage` checks the new examples 
 - The SDK retries reads on 429 using the standard `Retry-After` header (seconds or HTTP-date). A valid value above
   `MAX_RETRY_AFTER` (60s, not configurable) is never slept through: the error is raised at once. Invalid values
   (negative, `nan`, `inf`, garbage) fall back to exponential backoff.
-- `client.ratelimit` exposes the `X-Discogs-Ratelimit*` headers; `on_request` emits a `RequestEvent` per request.
+- Update `client.ratelimit` as each live response with all three rate-limit headers arrives, even before a retry.
+  Emit one `RequestEvent` for the whole retry sequence. Set `attempts` to the number of sends and `ratelimit`
+  from the final response, not from the last value on the client.
+
+### Release Stats and Price Suggestions
+
+`tests/integration/test_subresources.py` checks what Discogs sends. An authenticated release stats response contained
+only `is_offensive` (a boolean). Both `num_have` and `num_want` were absent. Treat that as an observation, not a
+model requirement. Check `raw` again if the live test fails.
+
+For price suggestions, read `conditions` to send the request. A successful `{}` means no suggestions. Only the
+specific 404 for missing seller settings skips this check locally, and it fails on GitHub Actions.
+`tests/test_integration_payload_checks.py` covers both outcomes and rejects unrelated 404s.
 
 ### User-Agent Required
 
