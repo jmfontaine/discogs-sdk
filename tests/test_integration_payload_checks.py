@@ -9,7 +9,7 @@ from __future__ import annotations
 import pydantic
 import pytest
 import respx
-from _pytest.outcomes import Skipped
+from _pytest.outcomes import Failed, Skipped
 
 from discogs_sdk import Discogs
 
@@ -75,12 +75,25 @@ class TestPriceSuggestionsCheck:
         with pytest.raises(pydantic.ValidationError):
             check_price_suggestions(client)
 
-    def test_missing_seller_settings_skips(self, client, respx_mock):
+    @pytest.mark.parametrize(
+        ("github_actions", "outcome"),
+        [(None, Skipped), ("true", Failed)],
+        ids=["local", "github_actions"],
+    )
+    def test_missing_seller_settings(
+        self, client, respx_mock, monkeypatch, github_actions, outcome
+    ):
+        if github_actions is None:
+            monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+        else:
+            monkeypatch.setenv("GITHUB_ACTIONS", github_actions)
         respx_mock.get(PRICE_SUGGESTIONS_PATH).mock(
             return_value=respx.MockResponse(404, json=NO_SELLER_SETTINGS)
         )
-        with pytest.raises(Skipped, match="seller settings"):
+        # Catch both so an unexpected skip on Actions fails this test.
+        with pytest.raises((Skipped, Failed), match="seller settings") as stopped:
             check_price_suggestions(client)
+        assert stopped.type is outcome
 
     def test_other_not_found_fails(self, client, respx_mock):
         respx_mock.get(PRICE_SUGGESTIONS_PATH).mock(

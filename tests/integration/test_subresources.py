@@ -6,7 +6,13 @@ from discogs_sdk import NotFoundError, Price
 from discogs_sdk.models.artist import ArtistRelease
 from discogs_sdk.models.label import LabelRelease
 from discogs_sdk.models.master import MasterVersion
-from tests.integration.conftest import ARTIST_ID, LABEL_ID, MASTER_ID, RELEASE_ID
+from tests.integration.conftest import (
+    ARTIST_ID,
+    LABEL_ID,
+    MASTER_ID,
+    RELEASE_ID,
+    unavailable,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -69,14 +75,15 @@ class TestReleasePriceSuggestions:
         # The proxy is lazy: reading `conditions` sends the request. Discogs
         # serves suggestions only to an account that has filled out its seller
         # settings, and answers 404 with this message otherwise (recorded on
-        # 2026-12-15). Pin that refusal, then skip, since no price was checked.
+        # 2026-12-15). Only this refusal can skip the test locally. On GitHub
+        # Actions it must fail so the scheduled run cannot lose price coverage.
         try:
             conditions = result.conditions
         except NotFoundError as exc:
             assert exc.response_body == {
                 "message": "You must fill out your seller settings first."
             }, exc.response_body
-            pytest.skip("the account has no seller settings, so no prices to check")
+            unavailable("the account has no seller settings, so no prices to check")
         # The reference allows an empty object when no suggestion exists.
         for condition, price in conditions.items():
             assert isinstance(condition, str)
