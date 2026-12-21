@@ -1,6 +1,6 @@
 from discogs_sdk._async._client import AsyncDiscogs
 from discogs_sdk._async._paginator import AsyncPage
-from discogs_sdk._base_client import AuthMode, MediaType
+from discogs_sdk._base_client import AuthMode, MediaType, resolve_auth_mode
 from discogs_sdk._cache import CacheEntry, MemoryCache, ResponseCache, SQLiteCache
 from discogs_sdk._events import RateLimit, RequestEvent
 from discogs_sdk._exceptions import (
@@ -96,6 +96,7 @@ __all__ = [
     "PageResult",
     # Client config
     "AuthMode",
+    "resolve_auth_mode",
     "MediaType",
     "RateLimit",
     "RequestEvent",
