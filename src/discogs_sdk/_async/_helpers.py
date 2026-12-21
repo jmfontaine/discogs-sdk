@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from discogs_sdk._budget import RequestBudget, budget_scope, open_budgets
 from discogs_sdk._exceptions import DiscogsError, RequestBudgetExhaustedError
-from discogs_sdk._helpers_types import ReleasesAddedSince
+from discogs_sdk._helpers_types import ReleaseBoundary, ReleasesAddedSince
 
 if TYPE_CHECKING:
     from discogs_sdk._async._client import AsyncDiscogs
@@ -86,8 +86,10 @@ async def releases_added_since(
             dropped, as ``search()`` does.
 
     Returns:
-        The releases added on or after *since*, newest first, and whether the
-        scan ran to its end.
+        The releases added on or after *since*, newest first, whether the scan
+        ran to its end, and, apart from those releases, the ID and
+        ``date_added`` of the one that ended it, if any: the first dated one
+        added before *since*, reported at no extra cost.
 
     Raises:
         ValueError: An argument is invalid, before any request is sent.
@@ -150,7 +152,11 @@ async def releases_added_since(
                         raise _unsorted(release, added, *previous)
                     previous = (release, added)
                     if added < cutoff:
-                        return ReleasesAddedSince(found, complete=True)
+                        return ReleasesAddedSince(
+                            found,
+                            complete=True,
+                            boundary=ReleaseBoundary(release.id, added),
+                        )
                     found.append(release)
                 # An empty page does not end the scan while a next page is offered.
                 if not result.urls.get("next"):

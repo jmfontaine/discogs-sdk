@@ -171,6 +171,8 @@ with Discogs() as client:
     for release in result.releases:  # newest first
         print(release.date_added, release.title)
     print(result.complete)  # False only when a request limit stopped the scan
+    if result.boundary:  # the first release added before the date, which ended the scan
+        print(result.boundary.id, result.boundary.date_added)
 ```
 
 - **Completeness assumes the sort holds.** The helper searches with `sort="date_added"` and `sort_order="desc"`,
@@ -180,6 +182,10 @@ with Discogs() as client:
   that a release lookup returns, and that the order holds across pages: a newer release that Discogs sorts after an
   older one is never seen. A `date_added` newer than the one before it shows the sort is not holding and raises
   `DiscogsError`.
+- **The release that ends the scan.** `result.boundary` holds the ID and `date_added` of the first release added
+  before the date, the one whose lookup ended the scan, at no extra cost. It is `None` when the search ran out of
+  pages or a request limit stopped the scan first, so an empty result with a boundary means the newest dated match
+  predates the date. A release added exactly at the date is a match, and one without a `date_added` never ends the scan.
 - **Cost.** One search request per page scanned, plus one lookup per release in the window, plus one for the first
   release before the cutoff, if any. A release without a `date_added` is skipped and costs a lookup too. Cache hits
   cost nothing, and each retry is one more send.
