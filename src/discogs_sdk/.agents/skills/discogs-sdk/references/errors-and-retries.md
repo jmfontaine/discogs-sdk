@@ -1,4 +1,4 @@
-<!-- Generated from docs/errors-and-retries.md by scripts/generate_skill_refs.py for main; do not edit. -->
+<!-- Generated from docs/errors-and-retries.md by scripts/generate_skill_refs.py for v0.10.0; do not edit. -->
 
 # Errors and retries
 
@@ -41,7 +41,7 @@ non-negative number of seconds or an HTTP-date. Otherwise, after a transport fai
 zero-based index of the attempt that just failed. The default three retries therefore wait 1, 2 and 4 seconds, each
 plus up to one second of random jitter.
 
-The `attempts` field of [`RequestEvent`](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/observability.md) reports how many were sent.
+The `attempts` field of [`RequestEvent`](https://github.com/jmfontaine/discogs-sdk/blob/v0.10.0/docs/observability.md) reports how many were sent.
 
 ## Settling an ambiguous write
 
@@ -151,7 +151,7 @@ it with `exports.list()` or `uploads.list()` instead of submitting again.
 
 Only a 2xx response is a success. Any other final status, a redirect or
 `304 Not Modified` included, raises `DiscogsAPIError` with that status, and the SDK
-never follows a redirect (see [Custom HTTP clients](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/http-clients.md)).
+never follows a redirect (see [Custom HTTP clients](https://github.com/jmfontaine/discogs-sdk/blob/v0.10.0/docs/http-clients.md)).
 
 `str(exc)` on a `DiscogsAPIError` is a short summary, `"<status>: <message>"`. The
 message is the body's `message` when that is a non-empty string, otherwise the body
