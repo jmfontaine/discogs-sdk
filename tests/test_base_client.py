@@ -173,15 +173,14 @@ class TestTokenResolution:
         monkeypatch.setenv("DISCOGS_ACCESS_TOKEN_SECRET", "env-ats")
         c = BaseClient()
         assert c._uses_oauth is True
-        assert c._access_token == "env-at"
-        assert c._access_token_secret == "env-ats"
+        assert c._oauth_credentials == ("env-key", "env-secret", "env-at", "env-ats")
 
     def test_partial_oauth_env_does_not_authenticate(self, monkeypatch):
         monkeypatch.setenv("DISCOGS_ACCESS_TOKEN", "env-at")
         monkeypatch.setenv("DISCOGS_ACCESS_TOKEN_SECRET", "env-ats")
         c = BaseClient()
         assert "Authorization" not in c._build_headers()
-        assert c._access_token is None
+        assert c._oauth_credentials is None
 
     def test_explicit_overrides_env_for_consumer(self, monkeypatch):
         monkeypatch.setenv("DISCOGS_CONSUMER_KEY", "env-key")

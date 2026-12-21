@@ -83,6 +83,20 @@ It reflects only the credentials the SDK attaches. Authentication configured on 
 counted: a client given no credentials of its own reports `"none"` even when the injected client authenticates.
 Without such a client, `"none"` means Discogs rejects every request.
 
+To learn the mode without building a client, call `resolve_auth_mode()`. It takes the same credential arguments as
+the constructors, all optional, applies the same precedence to them and the `DISCOGS_*` variables, and returns what
+`auth_mode` would report. It builds no HTTP client, sends no request and returns no credential, and it raises the same
+`ValueError` a constructor raises for an empty or incomplete explicit credential. Use it where only the answer is
+needed, such as a command that reports whether credentials are configured:
+
+```python
+from discogs_sdk import resolve_auth_mode
+
+if resolve_auth_mode() == "none":
+    print("Set DISCOGS_TOKEN to authenticate.")
+print(resolve_auth_mode(token="your-token-here"))  # "token"
+```
+
 ## The authenticated user
 
 `client.user.identity()` asks Discogs who the credentials belong to (`GET /oauth/identity`) and returns an `Identity`

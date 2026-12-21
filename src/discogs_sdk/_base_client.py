@@ -12,6 +12,7 @@ import urllib.parse
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from http import HTTPStatus
@@ -439,6 +440,147 @@ def _raise_incomplete_credentials(mode: str, **credentials: str | None) -> NoRet
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Credentials:
+    """The selected auth mode and only that mode's credentials; secrets stay out of
+    ``repr()``."""
+
+    mode: AuthMode
+    token: str | None = field(default=None, repr=False)
+    consumer_key: str | None = field(default=None, repr=False)
+    consumer_secret: str | None = field(default=None, repr=False)
+    oauth: tuple[str, str, str, str] | None = field(default=None, repr=False)
+
+
+def _select_credentials(
+    *,
+    token: str | None,
+    consumer_key: str | None,
+    consumer_secret: str | None,
+    access_token: str | None,
+    access_token_secret: str | None,
+) -> _Credentials:
+    """Pick exactly one authentication mode and keep only that mode's credentials.
+
+    Precedence, documented in docs/authentication.md: an explicit personal token
+    wins over every environment credential; explicit OAuth access-token
+    credentials select OAuth; explicit consumer credentials select consumer auth
+    without borrowing environment access tokens; otherwise the environment
+    resolves the mode.
+
+    An explicit empty string is rejected before any of that: it is a caller
+    mistake (an unset setting), not a request to fall back to the environment.
+    An empty environment variable still counts as unset.
+    """
+    explicit = {
+        "access_token": access_token,
+        "access_token_secret": access_token_secret,
+        "consumer_key": consumer_key,
+        "consumer_secret": consumer_secret,
+        "token": token,
+    }
+    empty = [name for name, value in explicit.items() if value == ""]
+    if empty:
+        raise ValueError(
+            f"Empty {'credential' if len(empty) == 1 else 'credentials'} "
+            f"passed: {', '.join(empty)}. Pass a non-empty value, or omit "
+            "the argument to use the normal credential precedence."
+        )
+
+    env = os.environ.get
+
+    if token:
+        return _Credentials("token", token=token)
+
+    if access_token or access_token_secret:
+        # Explicitly selected OAuth. Missing halves may come from the matching
+        # environment variables, but an unrelated env token must not take over.
+        key = consumer_key or env("DISCOGS_CONSUMER_KEY")
+        secret = consumer_secret or env("DISCOGS_CONSUMER_SECRET")
+        oauth_token = access_token or env("DISCOGS_ACCESS_TOKEN")
+        oauth_secret = access_token_secret or env("DISCOGS_ACCESS_TOKEN_SECRET")
+        if not (key and secret and oauth_token and oauth_secret):
+            _raise_incomplete_credentials(
+                "OAuth",
+                consumer_key=key,
+                consumer_secret=secret,
+                access_token=oauth_token,
+                access_token_secret=oauth_secret,
+            )
+        return _Credentials(
+            "oauth",
+            consumer_key=key,
+            consumer_secret=secret,
+            oauth=(key, secret, oauth_token, oauth_secret),
+        )
+
+    if consumer_key or consumer_secret:
+        # Explicitly selected consumer auth. Never borrow environment access
+        # tokens here; that would silently upgrade to a different identity.
+        key = consumer_key or env("DISCOGS_CONSUMER_KEY")
+        secret = consumer_secret or env("DISCOGS_CONSUMER_SECRET")
+        if not (key and secret):
+            _raise_incomplete_credentials(
+                "Consumer key/secret", consumer_key=key, consumer_secret=secret
+            )
+        return _Credentials("consumer", consumer_key=key, consumer_secret=secret)
+
+    # Nothing explicit selected a mode: fall back to the environment.
+    env_token = env("DISCOGS_TOKEN")
+    if env_token:
+        return _Credentials("token", token=env_token)
+
+    key, secret = env("DISCOGS_CONSUMER_KEY"), env("DISCOGS_CONSUMER_SECRET")
+    oauth_token, oauth_secret = (
+        env("DISCOGS_ACCESS_TOKEN"),
+        env("DISCOGS_ACCESS_TOKEN_SECRET"),
+    )
+    if key and secret and oauth_token and oauth_secret:
+        return _Credentials(
+            "oauth",
+            consumer_key=key,
+            consumer_secret=secret,
+            oauth=(key, secret, oauth_token, oauth_secret),
+        )
+
+    if key and secret:
+        return _Credentials("consumer", consumer_key=key, consumer_secret=secret)
+
+    return _Credentials("none")
+
+
+def resolve_auth_mode(
+    *,
+    token: str | None = None,
+    consumer_key: str | None = None,
+    consumer_secret: str | None = None,
+    access_token: str | None = None,
+    access_token_secret: str | None = None,
+) -> AuthMode:
+    """Return the auth mode a client built with these credential arguments selects.
+
+    One of ``"token"``, ``"consumer"``, ``"oauth"`` or ``"none"``: what
+    ``Discogs(...).auth_mode`` and ``AsyncDiscogs(...).auth_mode`` report for the
+    same arguments and ``DISCOGS_*`` environment variables, by the precedence
+    documented in docs/authentication.md, since the clients select their mode
+    through the same code. Use it to learn which credentials are configured
+    without building a client: it reads the environment, builds no HTTP client,
+    sends no request and returns no credential value.
+
+    Raises:
+        ValueError: An explicit argument is an empty string, or an explicitly
+            selected mode is missing a credential that no environment variable
+            supplies: the same error a client raises for those arguments.
+    """
+    return _select_credentials(
+        token=token,
+        consumer_key=consumer_key,
+        consumer_secret=consumer_secret,
+        access_token=access_token,
+        access_token_secret=access_token_secret,
+    ).mode
+
+
 def _generate_nonce() -> str:
     return os.urandom(16).hex()
 
@@ -504,13 +646,18 @@ class BaseClient:
         self._on_request = on_request
         self._ratelimit: RateLimit | None = None
 
-        self._auth_mode: AuthMode = self._select_auth_mode(
+        credentials = _select_credentials(
             token=token,
             consumer_key=consumer_key,
             consumer_secret=consumer_secret,
             access_token=access_token,
             access_token_secret=access_token_secret,
         )
+        self._auth_mode: AuthMode = credentials.mode
+        self._token: str | None = credentials.token
+        self._consumer_key: str | None = credentials.consumer_key
+        self._consumer_secret: str | None = credentials.consumer_secret
+        self._oauth_credentials: tuple[str, str, str, str] | None = credentials.oauth
         logger.debug("Auth: %s", _AUTH_MODE_LABELS[self._auth_mode])
         self._auth_namespace: str = self._build_auth_namespace()
 
@@ -520,10 +667,11 @@ class BaseClient:
 
         One of ``"token"``, ``"consumer"``, ``"oauth"`` or ``"none"``, resolved from
         the constructor arguments and the ``DISCOGS_*`` environment variables with
-        the precedence documented in docs/authentication.md. It tells which kind of
-        credentials the SDK attaches to requests without exposing them, and reading
-        it sends no request. Authentication configured on an injected
-        ``http_client`` is not reflected.
+        the precedence documented in docs/authentication.md;
+        ``discogs_sdk.resolve_auth_mode()`` gives the same answer without building
+        a client. It tells which kind of credentials the SDK attaches to requests
+        without exposing them, and reading it sends no request. Authentication
+        configured on an injected ``http_client`` is not reflected.
         """
         return self._auth_mode
 
@@ -608,109 +756,6 @@ class BaseClient:
         return _KEY_SEPARATOR.join(
             (_CACHE_KEY_VERSION, method.upper(), url, accept, self._auth_namespace)
         )
-
-    def _select_auth_mode(
-        self,
-        *,
-        token: str | None,
-        consumer_key: str | None,
-        consumer_secret: str | None,
-        access_token: str | None,
-        access_token_secret: str | None,
-    ) -> AuthMode:
-        """Pick exactly one authentication mode and bind only that mode's credentials.
-
-        Precedence, documented in docs/authentication.md: an explicit personal token
-        wins over every environment credential; explicit OAuth access-token
-        credentials select OAuth; explicit consumer credentials select consumer auth
-        without borrowing environment access tokens; otherwise the environment
-        resolves the mode.
-
-        An explicit empty string is rejected before any of that: it is a caller
-        mistake (an unset setting), not a request to fall back to the environment.
-        An empty environment variable still counts as unset.
-        """
-        explicit = {
-            "access_token": access_token,
-            "access_token_secret": access_token_secret,
-            "consumer_key": consumer_key,
-            "consumer_secret": consumer_secret,
-            "token": token,
-        }
-        empty = [name for name, value in explicit.items() if value == ""]
-        if empty:
-            raise ValueError(
-                f"Empty {'credential' if len(empty) == 1 else 'credentials'} "
-                f"passed: {', '.join(empty)}. Pass a non-empty value, or omit "
-                "the argument to use the normal credential precedence."
-            )
-
-        env = os.environ.get
-        self._token: str | None = None
-        self._consumer_key: str | None = None
-        self._consumer_secret: str | None = None
-        self._access_token: str | None = None
-        self._access_token_secret: str | None = None
-        self._oauth_credentials: tuple[str, str, str, str] | None = None
-
-        if token:
-            self._token = token
-            return "token"
-
-        if access_token or access_token_secret:
-            # Explicitly selected OAuth. Missing halves may come from the matching
-            # environment variables, but an unrelated env token must not take over.
-            key = consumer_key or env("DISCOGS_CONSUMER_KEY")
-            secret = consumer_secret or env("DISCOGS_CONSUMER_SECRET")
-            oauth_token = access_token or env("DISCOGS_ACCESS_TOKEN")
-            oauth_secret = access_token_secret or env("DISCOGS_ACCESS_TOKEN_SECRET")
-            if not (key and secret and oauth_token and oauth_secret):
-                _raise_incomplete_credentials(
-                    "OAuth",
-                    consumer_key=key,
-                    consumer_secret=secret,
-                    access_token=oauth_token,
-                    access_token_secret=oauth_secret,
-                )
-            self._consumer_key, self._consumer_secret = key, secret
-            self._access_token, self._access_token_secret = oauth_token, oauth_secret
-            self._oauth_credentials = (key, secret, oauth_token, oauth_secret)
-            return "oauth"
-
-        if consumer_key or consumer_secret:
-            # Explicitly selected consumer auth. Never borrow environment access
-            # tokens here; that would silently upgrade to a different identity.
-            key = consumer_key or env("DISCOGS_CONSUMER_KEY")
-            secret = consumer_secret or env("DISCOGS_CONSUMER_SECRET")
-            if not (key and secret):
-                _raise_incomplete_credentials(
-                    "Consumer key/secret", consumer_key=key, consumer_secret=secret
-                )
-            self._consumer_key, self._consumer_secret = key, secret
-            return "consumer"
-
-        # Nothing explicit selected a mode: fall back to the environment.
-        env_token = env("DISCOGS_TOKEN")
-        if env_token:
-            self._token = env_token
-            return "token"
-
-        key, secret = env("DISCOGS_CONSUMER_KEY"), env("DISCOGS_CONSUMER_SECRET")
-        oauth_token, oauth_secret = (
-            env("DISCOGS_ACCESS_TOKEN"),
-            env("DISCOGS_ACCESS_TOKEN_SECRET"),
-        )
-        if key and secret and oauth_token and oauth_secret:
-            self._consumer_key, self._consumer_secret = key, secret
-            self._access_token, self._access_token_secret = oauth_token, oauth_secret
-            self._oauth_credentials = (key, secret, oauth_token, oauth_secret)
-            return "oauth"
-
-        if key and secret:
-            self._consumer_key, self._consumer_secret = key, secret
-            return "consumer"
-
-        return "none"
 
     @property
     def _uses_oauth(self) -> bool:
