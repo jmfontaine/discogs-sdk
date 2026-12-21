@@ -38,7 +38,7 @@ Enter the scope before the first await, or call `get()` again inside it for a pr
 task leaves the request and the other tasks alone.
 
 Cancelling every waiting task, for example with `asyncio.timeout()`, does not cancel the request either. It runs to the
-end, its retries and the waits between them included, so a lookup that timed out can still send up to
+end, its retries and the waits between them included (a [pacing](errors-and-retries.md#pacing) wait too), so a lookup that timed out can still send up to
 `max_retries + 1` requests. A model it fetches stays on the proxy, and the next await returns it without a request. To
 limit what an abandoned lookup costs, create the client with a lower `max_retries`: with `AsyncDiscogs(max_retries=0)`
 each lookup sends one request at most. See [Errors and retries](errors-and-retries.md#rate-limits-and-retries).
@@ -58,7 +58,9 @@ again for each thread, task and pass. See [One consumer, one pass](pagination.md
 `on_request` runs on the thread or task that made the request, once that request completes, so events arrive in
 completion order rather than start order, and with several threads the callback can run in several of them at once.
 `client.ratelimit` is the value from whichever live response carrying the rate-limit headers arrived last, not
-necessarily the one with the lowest `remaining`: under concurrency it is a hint for pacing, not a global count.
+necessarily the one with the lowest `remaining`: under concurrency it is a hint for pacing, not a global count. With
+`pace_requests=True` the client paces itself instead, and every thread or task sharing it waits for the same window;
+separate clients do not coordinate (see [Pacing](errors-and-retries.md#pacing)).
 
 The cache that `cache=True` builds locks internally. A custom `ResponseCache` needs its own locking whenever several
 threads share it, and with `AsyncDiscogs` that is always the case: the async client may call the cache from worker

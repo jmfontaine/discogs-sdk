@@ -114,6 +114,7 @@ class AsyncDiscogs(BaseClient):
         user_agent: str | None = None,
         media_type: MediaType = "discogs",
         on_request: Callable[[RequestEvent], None] | None = None,
+        pace_requests: bool = False,
     ) -> None:
         """Create an async Discogs client.
 
@@ -175,13 +176,19 @@ class AsyncDiscogs(BaseClient):
                 ``"html"`` returns HTML, ``"plaintext"`` returns plain text.
             on_request: Called once per request with a ``RequestEvent``: after a
                 cache hit, after the final network response, after the final
-                transport failure, or when ``cache_only()`` refuses the request,
-                always before any error is raised. Invoked synchronously in the
-                thread or task that made
-                the request, so keep it cheap and never block in it. Concurrent
-                requests report in completion order, and from several threads
-                the callback can run in several of them at once. Exceptions it
-                raises propagate unchanged.
+                transport failure, when ``cache_only()`` refuses the request, or
+                when a request budget refuses an attempt, always before any
+                error is raised. Invoked synchronously in the thread or task that
+                made the request, so keep it cheap and never block in it.
+                Concurrent requests report in completion order, and from several
+                threads the callback can run in several of them at once.
+                Exceptions it raises propagate unchanged.
+            pace_requests: Wait before the next network attempt while the rate
+                limit is spent. A response reporting no remaining allowance
+                opens a 60-second window, and a 429 one for its usable
+                ``Retry-After`` (capped at 60 seconds) or 60 seconds without one;
+                the next attempt waits until the window ends. Cache hits never
+                wait, and pacing adds no attempt or retry. Off by default.
         """
         super().__init__(
             token=token,
@@ -195,6 +202,7 @@ class AsyncDiscogs(BaseClient):
             user_agent=user_agent,
             media_type=media_type,
             on_request=on_request,
+            pace_requests=pace_requests,
         )
         if http_client is not None:
             # An injected client owns its transport and lifecycle. SDK headers are
@@ -424,11 +432,25 @@ class AsyncDiscogs(BaseClient):
         last_elapsed_ms = lookup_ms
         last_ratelimit: RateLimit | None = None
         for attempt in range(self.max_retries + 1):
-            if delay is not None:
+            # One wait covers both the retry delay and the pacing window. The
+            # window is checked again after each wait, since a response to another
+            # call may have extended it meanwhile; the retry delay is waited once.
+            while (paced := self._pacing_wait()) or delay is not None:
+                if exhausted_budget(self._budget_key) is not None:
+                    break  # Refused below: no wait for an attempt never sent.
+                wait = max(delay or 0.0, paced)
+                if paced > (delay or 0.0):
+                    logger.info(
+                        "Pacing %s %s: the rate limit is spent, waiting %.1fs",
+                        method,
+                        url,
+                        wait,
+                    )
                 if True:  # ASYNC
-                    await asyncio.sleep(delay)
+                    await asyncio.sleep(wait)
                 else:
-                    time.sleep(delay)
+                    time.sleep(wait)
+                delay = None
             if self._uses_oauth:
                 # A nonce is single-use and the timestamp ages with every retry
                 # delay, so each attempt is signed afresh just before it is sent.
@@ -513,6 +535,7 @@ class AsyncDiscogs(BaseClient):
 
             elapsed_ms = (time.monotonic() - t0) * 1000
             ratelimit = self._record_ratelimit(response)
+            self._note_allowance(response)
             logger.debug(
                 "HTTP response: %s %s -> %d (%.0fms)",
                 method,

@@ -62,7 +62,8 @@ attempt counts against the rate limit. They have no `len()` or slicing, so `brea
 
 Reads retry on 429, 500, 502, 503 and 504 and on transient transport failures, up to `max_retries` times (3 by
 default), honouring a `Retry-After` of up to 60 seconds; do not wrap them in a retry layer of your own. The SDK does
-not pace requests. See [Rate limits and retries](errors-and-retries.md#rate-limits-and-retries).
+not pace requests unless you create the client with `pace_requests=True` (see [Pacing](errors-and-retries.md#pacing)).
+See [Rate limits and retries](errors-and-retries.md#rate-limits-and-retries).
 
 ### Writes
 

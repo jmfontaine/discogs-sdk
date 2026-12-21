@@ -442,6 +442,8 @@ DOC_ROUTES: dict[str, DocRoutes] = {
     "docs/errors-and-retries.md": DocRoutes(
         routes=(_release, _identity, _want_put_times_out, _wants, _not_found),
         requests=(
+            # Pacing
+            RELEASE_GET,
             # Request budgets
             RELEASE_GET,
             # Settling an ambiguous write: the PUT times out once, one poll finds it

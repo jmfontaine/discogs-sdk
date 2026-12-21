@@ -37,7 +37,7 @@ Requires Python 3.11+.
 - **Fluent API** — Chain sub-resources naturally: `client.releases.get(id).rating.get()`
 - **Lazy Loading** — No HTTP calls until you actually need the data
 - **Effortless Pagination** — Browse results without managing pages or offsets
-- **Rate Limit Aware** — Bounded retries with `Retry-After` support, scoped request budgets, the live budget on `client.ratelimit`, and a structured event per request
+- **Rate Limit Aware** — Bounded retries with `Retry-After` support, opt-in pacing, scoped request budgets, the live budget on `client.ratelimit`, and a structured event per request
 - **Built-in Caching** — Optional TTL-based caching reduces API calls
 - **Flexible Auth** — Supports personal tokens, consumer key/secret, or full OAuth 1.0a
 - **Type Safe** — Get autocomplete and IDE support

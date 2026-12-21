@@ -41,7 +41,8 @@ keep it cheap and never block in it, because the async client calls it from the 
 | `ratelimit` | `RateLimit` from the final response; always `None` without a live response |
 | `error` | Class name of the exception the call raises when `status_code` does not account for it (`"DiscogsConnectionError"`, `"CacheMissError"`, `"RequestBudgetExhaustedError"`); `None` otherwise, an error status included |
 
-A minimal pacing loop:
+A minimal pacing loop, for a client created without `pace_requests=True`, which paces itself (see
+[Pacing](errors-and-retries.md#pacing)):
 
 ```python
 import time

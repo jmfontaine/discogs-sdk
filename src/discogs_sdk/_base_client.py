@@ -64,6 +64,12 @@ _PRE_SEND_TRANSPORT_ERRORS: tuple[type[httpx2.RequestError], ...] = (
 # the server, and parking the caller longer is the caller's call. Matches the
 # backoff cap.
 MAX_RETRY_AFTER = 60.0
+# How long pacing holds requests back once a response reports the allowance spent
+# without a usable Retry-After: Discogs measures its limit as a moving average over
+# 60 seconds and starts afresh after 60 idle ones.
+PACING_WINDOW = 60.0
+# The clock pacing windows are measured on; unaffected by system clock changes.
+_clock = time.monotonic
 # Longest message an API error carries in ``args[0]`` and so in ``str(exc)``, which
 # logs and tracebacks print whole. ``response_body`` keeps the full payload.
 MAX_ERROR_MESSAGE_LENGTH = 500
@@ -272,6 +278,14 @@ def retried_failure(
             return exc
         return None  # pragma: no cover - only a non-2xx status is retried
     return failed
+
+
+def _reports_spent(remaining: str | None) -> bool:
+    """Whether an ``X-Discogs-Ratelimit-Remaining`` value says nothing is left."""
+    try:
+        return remaining is not None and int(remaining) <= 0
+    except ValueError:
+        return False
 
 
 def _body_text(response: httpx2.Response) -> str:
@@ -633,6 +647,7 @@ class BaseClient:
         user_agent: str | None = None,
         media_type: MediaType = "discogs",
         on_request: Callable[[RequestEvent], None] | None = None,
+        pace_requests: bool = False,
     ) -> None:
         if max_retries < 0:
             raise ValueError("max_retries must be >= 0")
@@ -646,6 +661,9 @@ class BaseClient:
         # Identifies this client's request budgets. Not id(self): a context that
         # outlives the client could then limit a later client reusing that id.
         self._budget_key = object()
+        self._pace_requests = pace_requests
+        # When the pacing window ends, on _clock(); no window yet.
+        self._paced_until = -math.inf
 
         credentials = _select_credentials(
             token=token,
@@ -699,6 +717,35 @@ class BaseClient:
         if ratelimit is not None:
             self._ratelimit = ratelimit
         return ratelimit
+
+    def _note_allowance(self, response: httpx2.Response) -> None:
+        """With pacing on, open a window when *response* reports the allowance spent.
+
+        A 429 opens one for its usable ``Retry-After``, capped at
+        ``MAX_RETRY_AFTER``, or ``PACING_WINDOW`` without one; any response whose
+        ``X-Discogs-Ratelimit-Remaining`` is ``0`` or less opens one of
+        ``PACING_WINDOW``, even without the other two rate-limit headers that
+        ``client.ratelimit`` needs. The latest such response sets the window, and
+        nothing else ends it early, so stale or missing headers never extend it.
+        """
+        if not self._pace_requests:
+            return
+        if response.status_code == 429:
+            server_wait = parse_retry_after(response.headers.get("Retry-After"))
+            window = (
+                PACING_WINDOW
+                if server_wait is None
+                else min(server_wait, MAX_RETRY_AFTER)
+            )
+        elif _reports_spent(response.headers.get("X-Discogs-Ratelimit-Remaining")):
+            window = PACING_WINDOW
+        else:
+            return
+        self._paced_until = _clock() + window
+
+    def _pacing_wait(self) -> float:
+        """Seconds left in the pacing window; ``0.0`` outside one or with pacing off."""
+        return max(0.0, self._paced_until - _clock())
 
     def _observe(self, event: RequestEvent) -> None:
         """Hand *event* to the ``on_request`` callback, if any.
