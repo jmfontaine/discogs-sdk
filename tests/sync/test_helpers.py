@@ -18,7 +18,7 @@ from discogs_sdk import (
     RequestBudgetExhaustedError,
     RequestEvent,
 )
-from discogs_sdk.helpers import releases_added_since
+from discogs_sdk.helpers import ReleaseBoundary, releases_added_since
 from tests.conftest import (
     BASE_URL,
     make_paginated_response,
@@ -330,6 +330,84 @@ class TestCap:
         assert again == first
         assert again.complete is True
         assert _sends(events) == 0
+        client.close()
+
+
+class TestBoundary:
+    def test_an_older_first_hit_is_the_boundary_and_ends_the_scan(
+        self, no_retry_client, respx_mock, events
+    ):
+        api = _Discogs(respx_mock, [[(1, _added(-1)), (2, _added(-2))]])
+
+        result = releases_added_since(no_retry_client, CUTOFF)
+
+        assert result.releases == []
+        assert result.complete is True
+        assert result.boundary == ReleaseBoundary(
+            id=1, date_added=datetime.fromisoformat(_added(-1))
+        )
+        assert api.looked_up() == [1]
+        assert _sends(events) == 2
+
+    def test_an_exact_cutoff_match_and_an_undated_release_do_not_set_it(
+        self, no_retry_client, respx_mock
+    ):
+        api = _Discogs(
+            respx_mock,
+            [[(1, _added(0)), (2, None), (3, _added(-1)), (4, _added(-2))]],
+        )
+
+        result = releases_added_since(no_retry_client, CUTOFF)
+
+        assert [r.id for r in result.releases] == [1]
+        assert result.boundary == ReleaseBoundary(
+            id=3, date_added=datetime.fromisoformat(_added(-1))
+        )
+        assert result.complete is True
+        assert api.looked_up() == [1, 2, 3]
+
+    @pytest.mark.parametrize(
+        "pages", [[[(1, _added(1))]], [[(1, _added(1))], []]], ids=["last", "empty"]
+    )
+    def test_running_out_of_pages_leaves_it_absent(
+        self, no_retry_client, respx_mock, pages
+    ):
+        _Discogs(respx_mock, pages)
+
+        result = releases_added_since(no_retry_client, CUTOFF)
+
+        assert [r.id for r in result.releases] == [1]
+        assert result.complete is True
+        assert result.boundary is None
+
+    def test_a_budget_stop_before_it_leaves_it_absent(
+        self, no_retry_client, respx_mock
+    ):
+        _Discogs(respx_mock, TWO_PAGES)
+
+        result = releases_added_since(no_retry_client, CUTOFF, max_requests=7)
+
+        assert [r.id for r in result.releases] == [1, 2, 3, 4, 5]
+        assert result.complete is False
+        assert result.boundary is None
+
+    def test_a_cached_scan_reports_it_without_a_request(self, respx_mock):
+        events: list[RequestEvent] = []
+        client = Discogs(
+            token="test-token", max_retries=0, cache=True, on_request=events.append
+        )
+        api = _Discogs(respx_mock, TWO_PAGES)
+        first = releases_added_since(client, CUTOFF)
+        events.clear()
+
+        again = releases_added_since(client, CUTOFF)
+
+        assert again.boundary == first.boundary
+        assert again.boundary is not None
+        assert again.boundary.id == 6
+        assert _sends(events) == 0
+        assert [e.source for e in events] == ["cache"] * 8
+        assert api.looked_up() == [1, 2, 3, 4, 5, 6]
         client.close()
 
 
