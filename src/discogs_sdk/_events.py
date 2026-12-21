@@ -50,37 +50,44 @@ class RequestEvent:
 
     Every call that reaches the request stage emits exactly one, before it
     returns or raises: after a cache hit, after the final network response, after
-    the final transport failure (the call then raises ``DiscogsConnectionError``)
-    and when ``cache_only()`` refuses the request (the call then raises
-    ``CacheMissError``). Retried attempts are folded into ``attempts``, and a
-    cache hit rejected because it no longer parses adds no event of its own.
+    the final transport failure (the call then raises ``DiscogsConnectionError``),
+    when ``cache_only()`` refuses the request (the call then raises
+    ``CacheMissError``) and when a request budget refuses an attempt (the call
+    then raises ``RequestBudgetExhaustedError``). Retried attempts are folded into
+    ``attempts``, and a cache hit rejected because it no longer parses adds no
+    event of its own.
 
     Attributes:
         method: Upper-case HTTP method.
         url: Fully resolved request URL, query string included.
-        status_code: HTTP status of the response that ended the call; ``None``
-            when there is none (a transport failure, a refused cache-only
-            lookup).
-        source: ``"network"`` for a live response or a transport failure,
-            ``"cache"`` for a cache hit, ``"miss"`` for a request
-            ``cache_only()`` refused.
+        status_code: HTTP status of the cached response on a cache hit,
+            otherwise of the response to the call's last attempt; ``None`` when
+            there is none (a transport failure, a refused cache-only lookup, a
+            request budget refusing the first attempt).
+        source: ``"network"`` for a call that sent at least one attempt: a live
+            response, a transport failure, or a retry a request budget refused.
+            ``"cache"`` for a cache hit, ``"miss"`` for a request ``cache_only()``
+            refused, ``"refused"`` for a request whose first attempt a request
+            budget refused.
         elapsed_ms: Duration of the final network attempt, or of the cache
-            lookup (``0.0`` for a miss that needed none, such as a non-GET).
+            lookup (``0.0`` for a miss or a refused first attempt that needed
+            none, such as a non-GET).
         attempts: Network attempts sent, failed ones included (``1`` means no
-            retry); ``0`` on a cache hit or a miss.
+            retry); ``0`` on a cache hit, a miss or a refused first attempt.
         stored: Whether this call wrote the response to the cache.
-        ratelimit: Rate limit reported by the response; always ``None`` without
-            a live response.
-        error: Class name of the exception the call raises when there is no
-            response to describe it (``"DiscogsConnectionError"``,
-            ``"CacheMissError"``); ``None`` otherwise, including for an error
-            status, which ``status_code`` already reports.
+        ratelimit: Rate limit reported by the response to the call's last
+            attempt; always ``None`` without one.
+        error: Class name of the exception the call raises when ``status_code``
+            does not account for it (``"DiscogsConnectionError"``,
+            ``"CacheMissError"``, ``"RequestBudgetExhaustedError"``, the last even
+            after an error status whose retry was refused); ``None`` otherwise,
+            including for an error status the call raises as itself.
     """
 
     method: str
     url: str
     status_code: int | None
-    source: Literal["network", "cache", "miss"]
+    source: Literal["network", "cache", "miss", "refused"]
     elapsed_ms: float
     attempts: int
     stored: bool

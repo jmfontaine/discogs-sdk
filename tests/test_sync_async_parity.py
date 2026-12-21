@@ -105,6 +105,13 @@ ALLOWED: list[tuple[str, str, str, str, tuple[str, ...]]] = [
     (
         CONCURRENT_AWAITS,
         "async",
+        "test_request_budget.py",
+        "TestScopes",
+        ("test_a_shared_lookup_is_paid_by_the_first_awaiter",),
+    ),
+    (
+        CONCURRENT_AWAITS,
+        "async",
         "test_lazy.py",
         "TestConcurrentAwaits",
         (

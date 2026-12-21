@@ -9,14 +9,12 @@ import os
 import random
 import time
 import urllib.parse
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from http import HTTPStatus
-from typing import Any, Literal, NoReturn, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, TypeVar
 
 import httpx2
 
@@ -29,8 +27,12 @@ from discogs_sdk._exceptions import (
     ForbiddenError,
     NotFoundError,
     RateLimitError,
+    RequestBudgetExhaustedError,
     ValidationError,
 )
+
+if TYPE_CHECKING:
+    from discogs_sdk._budget import RequestBudget
 
 logger = logging.getLogger("discogs_sdk")
 
@@ -39,27 +41,6 @@ DEFAULT_TIMEOUT = 30.0
 DEFAULT_CACHE_TTL = 3600.0
 
 
-class SendCount:
-    """Running count of the network sends a client made inside a scope.
-
-    ``sends`` sums ``attempts`` over the ``"network"`` events observed, retries
-    included; cache hits and refused cache-only lookups add nothing. Mutable, so
-    that tasks started inside the scope, which run in a copy of the context,
-    still add to the same count.
-    """
-
-    __slots__ = ("sends",)
-
-    def __init__(self) -> None:
-        self.sends = 0
-
-
-# Send counts open in the current execution context, as (id(client), count)
-# pairs. A ContextVar, like the cache scopes, so one task's or thread's count
-# never includes another's requests.
-_SEND_COUNTS: ContextVar[tuple[tuple[int, SendCount], ...]] = ContextVar(
-    "discogs_sdk_send_counts", default=()
-)
 # Statuses worth retrying when replaying the request cannot duplicate an effect.
 _RETRY_STATUSES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
 _SAFE_METHODS: frozenset[str] = frozenset({"GET", "HEAD"})
@@ -274,6 +255,23 @@ def raise_for_response(response: httpx2.Response) -> None:
         method=response.request.method,
         url=str(response.request.url),
     )
+
+
+def retried_failure(
+    failed: DiscogsError | httpx2.Response | None,
+) -> DiscogsError | None:
+    """The error a call raises for *failed*, the attempt a refused retry would retry.
+
+    A transport failure is already its ``DiscogsConnectionError``; a response is
+    mapped as ``raise_for_response()`` would, only now that a refusal needs it.
+    """
+    if isinstance(failed, httpx2.Response):
+        try:
+            raise_for_response(failed)
+        except DiscogsAPIError as exc:
+            return exc
+        return None  # pragma: no cover - only a non-2xx status is retried
+    return failed
 
 
 def _body_text(response: httpx2.Response) -> str:
@@ -645,6 +643,9 @@ class BaseClient:
         self._media_type: MediaType = media_type
         self._on_request = on_request
         self._ratelimit: RateLimit | None = None
+        # Identifies this client's request budgets. Not id(self): a context that
+        # outlives the client could then limit a later client reusing that id.
+        self._budget_key = object()
 
         credentials = _select_credentials(
             token=token,
@@ -700,35 +701,49 @@ class BaseClient:
         return ratelimit
 
     def _observe(self, event: RequestEvent) -> None:
-        """Add *event*'s network sends to every count open for this client in the
-        current context, then hand it to the ``on_request`` callback.
+        """Hand *event* to the ``on_request`` callback, if any.
 
         It leaves ``ratelimit`` alone: ``_record_ratelimit()`` recorded each
         response as it arrived, and recording the final one again here could
         overwrite a newer value from a concurrent request.
         """
-        if event.source == "network":
-            for client_id, count in _SEND_COUNTS.get():
-                if client_id == id(self):
-                    count.sends += event.attempts
         if self._on_request is not None:
             self._on_request(event)
 
-    @contextmanager
-    def _count_sends(self) -> Generator[SendCount]:
-        """Count the network sends this client makes inside the block.
+    def _refuse(
+        self,
+        budget: RequestBudget,
+        *,
+        method: str,
+        url: str,
+        attempts: int,
+        status_code: int | None = None,
+        elapsed_ms: float = 0.0,
+        ratelimit: RateLimit | None = None,
+    ) -> RequestBudgetExhaustedError:
+        """Emit the event of a call *budget* stopped and return the error it raises.
 
-        Only requests made in the current execution context are counted, those
-        of tasks it starts included, since they inherit it; other tasks and
-        threads using the same client are not. Scopes nest, and ``on_request``
-        still receives every event.
+        *attempts* counts the attempts the call sent. With none, the event's source
+        is ``"refused"``; otherwise it is a ``"network"`` event describing the last
+        attempt, with *status_code*, *elapsed_ms* and *ratelimit* from it.
         """
-        count = SendCount()
-        token = _SEND_COUNTS.set((*_SEND_COUNTS.get(), (id(self), count)))
-        try:
-            yield count
-        finally:
-            _SEND_COUNTS.reset(token)
+        error = RequestBudgetExhaustedError(
+            method.upper(), url, attempts=attempts, limit=budget.limit, budget=budget
+        )
+        self._observe(
+            RequestEvent(
+                method=method.upper(),
+                url=url,
+                status_code=status_code,
+                source="network" if attempts else "refused",
+                elapsed_ms=elapsed_ms,
+                attempts=attempts,
+                stored=False,
+                ratelimit=ratelimit,
+                error=type(error).__name__,
+            )
+        )
+        return error
 
     def _build_auth_namespace(self) -> str:
         """Stable, non-reversible identity for cache partitioning.

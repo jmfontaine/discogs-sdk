@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
-from typing import Literal
 from urllib.parse import unquote
 
 import httpx2
@@ -21,7 +19,7 @@ from discogs_sdk._base_client import (
     path_segment,
     raise_for_response,
 )
-from discogs_sdk._events import RateLimit, RequestEvent
+from discogs_sdk._events import RateLimit
 from discogs_sdk._exceptions import (
     AuthenticationError,
     DiscogsAPIError,
@@ -589,50 +587,3 @@ class TestIncompleteCredentials:
         monkeypatch.setenv("DISCOGS_CONSUMER_SECRET", "")
         with pytest.raises(ValueError, match="consumer_secret is missing"):
             BaseClient(consumer_key="ck")
-
-
-def _event(source: Literal["network", "cache", "miss"], attempts: int) -> RequestEvent:
-    return RequestEvent(
-        method="GET",
-        url="https://api.discogs.com/releases/352665",
-        status_code=200 if source == "network" else None,
-        source=source,
-        elapsed_ms=0.0,
-        attempts=attempts,
-        stored=False,
-        ratelimit=None,
-    )
-
-
-class TestCountSends:
-    def test_counts_network_attempts_of_its_own_client_inside_the_block(self):
-        c = BaseClient(token="t")
-        other = BaseClient(token="t")
-        with c._count_sends() as count:
-            c._observe(_event("network", 3))
-            c._observe(_event("cache", 0))
-            c._observe(_event("miss", 0))
-            other._observe(_event("network", 1))
-        c._observe(_event("network", 1))
-        assert count.sends == 3
-
-    def test_nested_scopes_each_count_what_they_enclose(self):
-        c = BaseClient(token="t")
-        with c._count_sends() as outer:
-            c._observe(_event("network", 1))
-            with c._count_sends() as inner:
-                c._observe(_event("network", 2))
-        assert (outer.sends, inner.sends) == (3, 2)
-
-    async def test_sends_from_a_child_task_are_counted(self):
-        # A child task runs in a copy of the context: the count must be shared,
-        # not rebound in the copy.
-        c = BaseClient(token="t")
-
-        async def send() -> None:
-            c._observe(_event("network", 2))
-
-        with c._count_sends() as count:
-            await asyncio.create_task(send())
-            c._observe(_event("network", 1))
-        assert count.sends == 3

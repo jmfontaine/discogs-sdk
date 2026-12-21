@@ -43,6 +43,15 @@ end, its retries and the waits between them included, so a lookup that timed out
 limit what an abandoned lookup costs, create the client with a lower `max_retries`: with `AsyncDiscogs(max_retries=0)`
 each lookup sends one request at most. See [Errors and retries](errors-and-retries.md#rate-limits-and-retries).
 
+A [request budget](errors-and-retries.md#request-budgets) follows the same context rules as `no_cache()`, with one
+difference: every context that holds it draws from the same allowance. A task created inside `request_budget()`
+shares the budget with the code that created it, keeps drawing from it after the block exits, and together they never
+send more than the limit. A thread pool worker shares it only when it runs in a copy of the context taken inside the
+block, as above. An unresolved proxy awaited from several tasks sends its request in the context of the task that
+awaited first, so that task's budget pays for it, and if that budget refuses, every waiting task receives the
+`RequestBudgetExhaustedError`. A budget counts the requests of the client it was opened on only; a second client is
+never limited by it.
+
 A page returned by `.list()` or `search()` is a single-pass iterator for one consumer: call `.list()` or `search()`
 again for each thread, task and pass. See [One consumer, one pass](pagination.md#one-consumer-one-pass).
 

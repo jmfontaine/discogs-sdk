@@ -27,6 +27,13 @@ from discogs_sdk._base_client import (
     may_retry_transport_error,
     parse_retry_after,
     raise_for_response,
+    retried_failure,
+)
+from discogs_sdk._budget import (
+    RequestBudget,
+    budget_scope,
+    charge_attempt,
+    exhausted_budget,
 )
 from discogs_sdk._cache import (
     MemoryCache,
@@ -38,8 +45,8 @@ from discogs_sdk._cache import (
     fence_bound,
     store_unless_cleared,
 )
-from discogs_sdk._events import RequestEvent
-from discogs_sdk._exceptions import CacheError, CacheMissError
+from discogs_sdk._events import RateLimit, RequestEvent
+from discogs_sdk._exceptions import CacheError, CacheMissError, DiscogsError
 from discogs_sdk._sync.resources.artists import Artists
 from discogs_sdk._sync.resources.exports import Exports
 from discogs_sdk._sync.resources.labels import Labels
@@ -274,20 +281,20 @@ class Discogs(BaseClient):
         # credentials and media type always describe the request we asked for.
         headers = self._build_headers()
         build_kwargs["headers"] = headers
-        # build_request() takes no auth, so it only ever sees build_kwargs.
-        kwargs = dict(build_kwargs)
+        # What send() takes beside the request.
+        send_kwargs: dict[str, Any] = {}
         if self._auth_mode != "none":
             # Explicit auth=None disables the client's own handler for this
             # request, so it cannot overwrite the Authorization header we set.
             # Omitted entirely when unauthenticated, preserving custom-client auth.
-            kwargs["auth"] = None
+            send_kwargs["auth"] = None
         # No request follows a redirect, whatever an injected client says. A
         # write's next hop would be sent after the first may have committed, and a
         # transport failure there would be retried as if nothing was sent. A
         # read's next hop is a send no attempt counts, so it would slip past a
         # request budget and the request event. The redirect itself then raises
         # below, like any non-2xx answer.
-        kwargs["follow_redirects"] = False
+        send_kwargs["follow_redirects"] = False
         # An injected client may carry its own authentication that the SDK
         # cannot identify, so its responses must not be shared across clients.
         use_cache = (
@@ -384,25 +391,62 @@ class Discogs(BaseClient):
                 )
             )
             raise miss
+        # The wait before the next attempt (None for none at all), and what a
+        # request budget refusing that attempt reports: the failed attempt it would
+        # have retried, whose error is chained as the cause, and its URL, status,
+        # duration and rate limit for the event.
+        delay: float | None = None
+        failed: DiscogsError | httpx2.Response | None = None
+        last_url = ""
+        last_status: int | None = None
+        last_elapsed_ms = lookup_ms
+        last_ratelimit: RateLimit | None = None
         for attempt in range(self.max_retries + 1):
-            logger.debug("HTTP request: %s %s", method, url)
+            if delay is not None:
+                time.sleep(delay)
             if self._uses_oauth:
                 # A nonce is single-use and the timestamp ages with every retry
                 # delay, so each attempt is signed afresh just before it is sent.
-                # kwargs["headers"] is this same dict.
+                # build_kwargs["headers"] is this same dict.
                 headers["Authorization"] = self._build_oauth_header_for_request()
+            request = self._http_client.build_request(method, url, **build_kwargs)
+            # Charged after any wait and after the request is built, just before
+            # the send: an attempt a budget cannot afford is never sent, and an
+            # interrupted wait or a body that cannot be encoded spends nothing.
+            refusing = charge_attempt(self._budget_key)
+            if refusing is not None:
+                if attempt == 0:
+                    last_url = str(request.url)
+                logger.info(
+                    "Request budget of %d attempts refused %s %s after %d attempt(s)",
+                    refusing.limit,
+                    method,
+                    url,
+                    attempt,
+                )
+                raise self._refuse(
+                    refusing,
+                    method=method,
+                    url=last_url,
+                    attempts=attempt,
+                    status_code=last_status,
+                    elapsed_ms=last_elapsed_ms,
+                    ratelimit=last_ratelimit,
+                ) from retried_failure(failed)
+            failed = None
+            logger.debug("HTTP request: %s %s", method, url)
             t0 = time.monotonic()  # Unaffected by system clock adjustments (NTP, DST)
             try:
-                response = self._http_client.request(method, url, **kwargs)
+                response = self._http_client.send(request, **send_kwargs)
             except httpx2.RequestError as exc:
                 elapsed_ms = (time.monotonic() - t0) * 1000
+                failure = connection_error(exc)
                 if attempt == self.max_retries or not may_retry_transport_error(
                     method, exc
                 ):
                     logger.debug(
                         "HTTP connection error after %.0fms: %s", elapsed_ms, exc
                     )
-                    failure = connection_error(exc)
                     # No response, but the call still gets its one event, with
                     # every attempt counted, before the error leaves.
                     self._observe(
@@ -419,6 +463,16 @@ class Discogs(BaseClient):
                         )
                     )
                     raise failure from exc
+                failure.__cause__ = exc
+                failed = failure
+                last_url = failed_request_url(exc, url)
+                last_status = None
+                last_elapsed_ms = elapsed_ms
+                last_ratelimit = None
+                if exhausted_budget(self._budget_key) is not None:
+                    # Refused at the top of the loop, without waiting first.
+                    delay = None
+                    continue
                 delay = self._retry_delay(attempt)
                 logger.info(
                     "Retrying %s %s (attempt %d/%d) after connection error (%.0fms), waiting %.1fs",
@@ -429,7 +483,6 @@ class Discogs(BaseClient):
                     elapsed_ms,
                     delay,
                 )
-                time.sleep(delay)
                 continue
             elapsed_ms = (time.monotonic() - t0) * 1000
             ratelimit = self._record_ratelimit(response)
@@ -557,6 +610,15 @@ class Discogs(BaseClient):
                 # so map failures here, before any endpoint parses the body.
                 raise_for_response(response)
                 return response if parse is None else parsed
+            failed = response
+            last_url = str(response.request.url)
+            last_status = response.status_code
+            last_elapsed_ms = elapsed_ms
+            last_ratelimit = ratelimit
+            if exhausted_budget(self._budget_key) is not None:
+                # Refused at the top of the loop, without waiting first.
+                delay = None
+                continue
             delay = self._retry_delay(attempt, retry_after=retry_after)
             logger.info(
                 "Retrying %s %s (attempt %d/%d) after status %d, waiting %.1fs",
@@ -567,7 +629,6 @@ class Discogs(BaseClient):
                 response.status_code,
                 delay,
             )
-            time.sleep(delay)
         raise AssertionError("unreachable")
 
     # --- Cache ---
@@ -611,6 +672,43 @@ class Discogs(BaseClient):
             yield self
         finally:
             _CACHE_ONLY.reset(token)
+
+    @contextmanager
+    def request_budget(self, limit: int) -> Generator[RequestBudget]:
+        """Allow this client at most *limit* network attempts inside the block.
+
+        Every network attempt costs one, retries and failed connections
+        included, so the block never sends more than *limit*. A cache hit and
+        a request ``cache_only()`` refuses cost nothing, even once the budget is
+        spent. An attempt the budget cannot afford is not sent: the call
+        raises ``RequestBudgetExhaustedError`` instead, without waiting for a
+        retry the budget is already spent for. A call whose last affordable
+        attempt succeeds returns normally, and one whose last attempt fails
+        without a retry due raises that failure as usual.
+
+        The budget counts this client's requests only, and only those made in
+        the current execution context: another thread is not limited unless it
+        runs in a copy of that context, and work submitted to a thread pool
+        runs in the worker's own context. To share
+        the budget with workers, submit ``contextvars.copy_context().run`` with
+        a copy taken inside the block, one copy per call; they then draw from
+        it together and never spend more than *limit*. Scopes nest: an attempt
+        is charged to every enclosing budget of this client and refused when
+        any of them is spent, so an inner budget never lifts an outer limit.
+
+        Args:
+            limit: Network attempts allowed, ``>= 0``.
+
+        Yields:
+            The ``RequestBudget``, whose ``used`` and ``remaining`` follow the
+            attempts as they are charged.
+
+        Raises:
+            ValueError: *limit* is negative.
+            TypeError: *limit* is not an ``int``.
+        """
+        with budget_scope(self._budget_key, limit) as budget:
+            yield budget
 
     def clear_cache(self) -> None:
         """Purge all cached responses. No-op when caching is disabled.

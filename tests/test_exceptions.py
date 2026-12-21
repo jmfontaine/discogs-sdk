@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 
 import pytest
 
+from discogs_sdk._budget import RequestBudget
 from discogs_sdk._events import RateLimit
 from discogs_sdk._exceptions import (
     AuthenticationError,
@@ -21,6 +22,7 @@ from discogs_sdk._exceptions import (
     ForbiddenError,
     NotFoundError,
     RateLimitError,
+    RequestBudgetExhaustedError,
     ValidationError,
 )
 
@@ -76,6 +78,10 @@ class TestHierarchy:
     def test_cache_error_is_discogs_error(self):
         assert issubclass(CacheError, DiscogsError)
         assert not issubclass(CacheError, DiscogsAPIError)
+
+    def test_request_budget_error_is_discogs_error(self):
+        assert issubclass(RequestBudgetExhaustedError, DiscogsError)
+        assert not issubclass(RequestBudgetExhaustedError, DiscogsAPIError)
 
     def test_authentication_error(self):
         assert issubclass(AuthenticationError, DiscogsAPIError)
@@ -277,6 +283,27 @@ class TestPickleAndCopy:
         assert clone.url == CACHE_URL
         assert clone.args == (f"Not cached: GET {CACHE_URL}",)
         assert str(clone) == f"Not cached: GET {CACHE_URL}"
+
+    @ROUND_TRIPS
+    def test_request_budget_exhausted_error(self, round_trip):
+        clone = round_trip(
+            RequestBudgetExhaustedError(
+                "GET", CACHE_URL, attempts=2, limit=20, budget=RequestBudget(20)
+            )
+        )
+        assert type(clone) is RequestBudgetExhaustedError
+        assert (clone.method, clone.url, clone.attempts, clone.limit) == (
+            "GET",
+            CACHE_URL,
+            2,
+            20,
+        )
+        assert isinstance(clone.budget, RequestBudget)
+        assert clone.budget.limit == 20
+        assert str(clone) == (
+            f"Request budget of 20 network attempts exhausted: refused GET "
+            f"{CACHE_URL} after 2 attempts"
+        )
 
     @ROUND_TRIPS
     def test_cache_error(self, round_trip):

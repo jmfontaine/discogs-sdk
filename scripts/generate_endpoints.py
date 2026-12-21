@@ -76,6 +76,7 @@ NON_OPERATIONS = {
     (CLIENT_CLASS, "clear_cache"),
     (CLIENT_CLASS, "close"),
     (CLIENT_CLASS, "no_cache"),
+    (CLIENT_CLASS, "request_budget"),
 }
 
 VERB_ORDER = {"GET": 0, "POST": 1, "PUT": 2, "DELETE": 3}

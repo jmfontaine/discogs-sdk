@@ -5,15 +5,16 @@ Re-exported by ``discogs_sdk.helpers``; see that module for the terms.
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, date, datetime, time
 from typing import TYPE_CHECKING, Any
 
-from discogs_sdk._exceptions import DiscogsError
+from discogs_sdk._budget import RequestBudget, budget_scope, open_budgets
+from discogs_sdk._exceptions import DiscogsError, RequestBudgetExhaustedError
 from discogs_sdk._helpers_types import ReleasesAddedSince
 
 if TYPE_CHECKING:
     from discogs_sdk._async._client import AsyncDiscogs
-    from discogs_sdk._base_client import SendCount
     from discogs_sdk.models.release import Release
 
 # Search parameters releases_added_since() sets itself: another value would
@@ -59,6 +60,10 @@ async def releases_added_since(
     run within the cache TTL is free; retries cost one send each. ``per_page``
     (up to 100) lowers the number of pages.
 
+    Two limits stop the scan early, returning what it found with
+    ``complete=False``: *max_requests*, and any request budget of *client*
+    enclosing the call (``client.request_budget()``) that refuses a send.
+
     Args:
         client: The client to send the requests with. Its cache, retry policy
             and ``on_request`` callback apply to every request.
@@ -66,14 +71,13 @@ async def releases_added_since(
             UTC. A naive ``datetime`` raises ``ValueError``.
         max_requests: Cap on HTTP sends, the unit the rate limit counts, or
             ``None`` (the default) for no cap. Every attempt is a send, retries
-            included, and a cache hit costs none. The cap is checked before each
-            search page and each lookup: once the sends so far reach it, the
-            scan stops and returns what it found with ``complete=False``. A
-            request already started may still retry, so the sends can exceed the
-            cap by up to ``client.max_retries``; with ``max_retries=0`` the cap is
-            exact. Sends are counted from the ``RequestEvent``s this call's
-            requests emit, which ``on_request`` still receives. Must be at
-            least 1.
+            included, and a cache hit costs none. The call never sends more: it
+            runs inside a request budget of *max_requests*, nested in any
+            enclosing one. The cap is checked before each search page and each
+            lookup, and once the sends so far reach it, the scan stops; a retry
+            the cap cannot afford is not sent and stops the scan too. Either way
+            it returns what it found with ``complete=False``, while a scan whose
+            last allowed send ends it is complete. Must be at least 1.
         **search_params: Other search parameters, such as ``artist`` or
             ``format``, passed to ``client.search()``. ``type`` may only be
             ``"release"``; ``sort``, ``sort_order`` and ``page`` belong to the
@@ -117,35 +121,50 @@ async def releases_added_since(
     # The last release with a date_added: under the assumed sort, the oldest yet.
     previous: tuple[Release, datetime] | None = None
     page = 1
-    with client._count_sends() as count:
-        while True:
-            if _capped(count, max_requests):
-                return ReleasesAddedSince(found, complete=False)
-            result = await client.search(**params, page=page).fetch()
-            for item in result.items:
-                if item.id in seen:
-                    continue
-                if _capped(count, max_requests):
+    scope: AbstractContextManager[RequestBudget | None] = (
+        nullcontext()
+        if max_requests is None
+        else budget_scope(client._budget_key, max_requests)
+    )
+    with scope as budget:
+        try:
+            while True:
+                if _spent(budget):
                     return ReleasesAddedSince(found, complete=False)
-                if True:  # ASYNC
-                    release = await client.releases.get(item.id)
-                else:
-                    # A sync proxy has no public way to return its model.
-                    release = client.releases.get(item.id)._resolve()
-                seen.add(item.id)
-                added = release.date_added
-                if added is None:
-                    continue
-                if previous is not None and added > previous[1]:
-                    raise _unsorted(release, added, *previous)
-                previous = (release, added)
-                if added < cutoff:
+                result = await client.search(**params, page=page).fetch()
+                for item in result.items:
+                    if item.id in seen:
+                        continue
+                    if _spent(budget):
+                        return ReleasesAddedSince(found, complete=False)
+                    if True:  # ASYNC
+                        release = await client.releases.get(item.id)
+                    else:
+                        # A sync proxy has no public way to return its model.
+                        release = client.releases.get(item.id)._resolve()
+                    seen.add(item.id)
+                    added = release.date_added
+                    if added is None:
+                        continue
+                    if previous is not None and added > previous[1]:
+                        raise _unsorted(release, added, *previous)
+                    previous = (release, added)
+                    if added < cutoff:
+                        return ReleasesAddedSince(found, complete=True)
+                    found.append(release)
+                # An empty page does not end the scan while a next page is offered.
+                if not result.urls.get("next"):
                     return ReleasesAddedSince(found, complete=True)
-                found.append(release)
-            # An empty page does not end the scan while a next page is offered.
-            if not result.urls.get("next"):
-                return ReleasesAddedSince(found, complete=True)
-            page += 1
+                page += 1
+        except RequestBudgetExhaustedError as exc:
+            # Only a refusal by one of the budgets over the scan's own requests
+            # ends it; another (from an on_request callback using another client,
+            # say) is not the scan's to absorb.
+            if exc.budget not in open_budgets(client._budget_key):
+                raise
+            # Nothing past the refused send was seen, so what was found so far is
+            # all the scan can vouch for.
+            return ReleasesAddedSince(found, complete=False)
 
 
 def _cutoff(since: date | datetime) -> datetime:
@@ -161,9 +180,9 @@ def _cutoff(since: date | datetime) -> datetime:
     raise TypeError(f"since must be a date or datetime, got {type(since).__name__}")
 
 
-def _capped(count: SendCount, max_requests: int | None) -> bool:
-    """Whether the sends in *count* have reached *max_requests*."""
-    return max_requests is not None and count.sends >= max_requests
+def _spent(budget: RequestBudget | None) -> bool:
+    """Whether *budget*, the call's own ``max_requests``, has no send left."""
+    return budget is not None and budget.remaining <= 0
 
 
 def _unsorted(

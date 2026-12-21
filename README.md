@@ -37,7 +37,7 @@ Requires Python 3.11+.
 - **Fluent API** — Chain sub-resources naturally: `client.releases.get(id).rating.get()`
 - **Lazy Loading** — No HTTP calls until you actually need the data
 - **Effortless Pagination** — Browse results without managing pages or offsets
-- **Rate Limit Aware** — Bounded retries with `Retry-After` support, the live budget on `client.ratelimit`, and a structured event per request
+- **Rate Limit Aware** — Bounded retries with `Retry-After` support, scoped request budgets, the live budget on `client.ratelimit`, and a structured event per request
 - **Built-in Caching** — Optional TTL-based caching reduces API calls
 - **Flexible Auth** — Supports personal tokens, consumer key/secret, or full OAuth 1.0a
 - **Type Safe** — Get autocomplete and IDE support
@@ -170,7 +170,7 @@ with Discogs() as client:
     result = releases_added_since(client, date(2026, 10, 1), artist="Nine Inch Nails")
     for release in result.releases:  # newest first
         print(release.date_added, release.title)
-    print(result.complete)  # False only when max_requests stopped the scan
+    print(result.complete)  # False only when a request limit stopped the scan
 ```
 
 - **Completeness assumes the sort holds.** The helper searches with `sort="date_added"` and `sort_order="desc"`,
@@ -183,9 +183,11 @@ with Discogs() as client:
 - **Cost.** One search request per page scanned, plus one lookup per release in the window, plus one for the first
   release before the cutoff, if any. A release without a `date_added` is skipped and costs a lookup too. Cache hits
   cost nothing, and each retry is one more send.
-- **No cap by default.** `max_requests=N` bounds the HTTP sends, retries included. Once the sends reach it the helper
-  returns what it found with `complete=False`; a request already started may still retry, so the total can exceed `N`
-  by up to `client.max_retries`.
+- **No cap by default.** `max_requests=N` bounds the HTTP sends, retries included: the helper never sends more than
+  `N`. When the cap stops the scan before its end, because the sends have reached it or a retry would exceed it, the
+  helper returns what it found with `complete=False`; a scan whose last allowed send ends it is complete. It returns
+  the same way when a [request budget](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/errors-and-retries.md#request-budgets)
+  around the call refuses a send.
 
 A `date` means the start of that day in UTC; a `datetime` must be timezone-aware. `type` may only be `"release"`, and
 `sort`, `sort_order` and `page` belong to the helper: passing them raises `ValueError` before any request.

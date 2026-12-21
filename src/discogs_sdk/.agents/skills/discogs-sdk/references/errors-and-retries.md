@@ -43,6 +43,53 @@ plus up to one second of random jitter.
 
 The `attempts` field of [`RequestEvent`](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/observability.md) reports how many were sent.
 
+## Request budgets
+
+`max_retries` bounds the attempts of one call. To bound a whole operation, wrap it in `client.request_budget(n)`
+(`async with` on `AsyncDiscogs`): inside the block the client sends at most `n` network attempts, across every call,
+lazy lookup and page.
+
+```python
+from discogs_sdk import Discogs, RequestBudgetExhaustedError
+
+client = Discogs()
+
+with client.request_budget(20) as budget:
+    try:
+        print(client.releases.get(352665).title)
+    except RequestBudgetExhaustedError as exc:
+        print(f"Stopped after {exc.attempts} attempt(s); last failure: {exc.__cause__}")
+print(f"{budget.used} sent, {budget.remaining} left")
+```
+
+- **What costs one.** Every network attempt: a first attempt, a retry and a failed connection alike. A cache hit and a
+  request `cache_only()` refuses cost nothing, even once the budget is spent.
+- **What a refusal does.** An attempt the budget cannot afford is not sent, and the call raises
+  `RequestBudgetExhaustedError`. The error's `attempts` counts the attempts the call had already sent (`0` when the
+  budget refused the first) and `limit` the refusing budget's limit. When the budget refused a retry, `__cause__` holds
+  the error the call would have raised without retrying, such as a `RateLimitError` or a `DiscogsConnectionError`. A
+  call whose last affordable attempt succeeds returns normally, and a call that ends without a retry due (a 404,
+  exhausted retries, a write the SDK does not replay) raises its own error, not a budget error.
+- **No wait for a refused retry.** A retry the budget can no longer afford is refused at once, without the wait before
+  it. The budget is checked again after the wait, so a retry whose allowance concurrent work spent meanwhile is
+  refused then.
+- **Counting.** `budget.used` and `budget.remaining` change as attempts are charged, just before each is sent. Each
+  call still emits one [request event](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/observability.md): once every call drawing from the budget has finished,
+  including tasks that outlive the block, the `attempts` of their events add up to `used`. A call cancelled or
+  interrupted (`KeyboardInterrupt`) after its first attempt is the exception: `used` counts its attempts, but the
+  call emits no event.
+- **What a budget cannot see.** It counts the attempts the SDK makes. An injected `http_client` whose transport
+  retries a connection or whose own authentication answers a challenge with a second request can send more within
+  one attempt (see [Custom HTTP clients](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/http-clients.md)).
+- **Scope.** A budget limits the client it was opened on, and only requests made in the current execution context, like
+  `no_cache()` ([Concurrency](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/concurrency.md) explains how tasks and threads share one). Outside the block nothing
+  changes.
+- **Nesting.** An attempt is charged to every enclosing budget of the client, and refused when any of them is spent:
+  an inner budget can lower an outer limit, never lift it.
+
+`releases_added_since(max_requests=N)` runs inside a budget of `N`, nested in any budget around the call. When either
+refuses a send, the helper returns the releases found so far with `complete=False` instead of raising.
+
 ## Settling an ambiguous write
 
 When a `POST`, `PUT` or `DELETE` fails with `DiscogsConnectionError` (a timeout, a dropped connection) or a 5xx, the
@@ -127,6 +174,7 @@ DiscogsError
 ├── DiscogsConnectionError
 ├── CacheMissError
 ├── CacheError
+├── RequestBudgetExhaustedError
 └── DiscogsAPIError
     ├── AuthenticationError  (401)
     ├── ForbiddenError       (403)
@@ -161,7 +209,7 @@ problem instead. The full payload stays in `exc.response_body`.
 
 Every SDK exception survives `pickle`, `copy.copy` and `copy.deepcopy` with its
 attributes (`status_code`, `response_body`, `retry_after`, `retry_after_seconds`,
-`ratelimit`, `method`, `url`, `transient`, `operation`, `path`) and any notes, so an error
+`ratelimit`, `method`, `url`, `transient`, `operation`, `path`, `attempts`, `limit`, `budget`) and any notes, so an error
 raised in a `ProcessPoolExecutor` or `multiprocessing` worker reaches the parent as the
 same class. As with any pickled exception, `__cause__`, `__context__` and the traceback
 are not carried over. `retry_after_seconds` keeps the value computed when the error was

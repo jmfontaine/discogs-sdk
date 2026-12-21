@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from discogs_sdk._budget import RequestBudget
 from discogs_sdk._events import RateLimit
 
 
@@ -82,6 +83,52 @@ class CacheMissError(DiscogsError):
 
     def __reduce__(self) -> tuple[Any, ...]:
         return _reduce(self, (self.method, self.url), {}, ("method", "url"))
+
+
+class RequestBudgetExhaustedError(DiscogsError):
+    """A request budget refused a network attempt it could not afford.
+
+    Raised instead of sending the attempt, so nothing it refuses reaches Discogs.
+    Refused before the first attempt of a call, it has no ``__cause__``. Refused
+    before a retry, ``__cause__`` holds the error the call would have raised had it
+    not been retried: the ``DiscogsAPIError`` of the last response or the
+    ``DiscogsConnectionError`` of the last transport failure.
+
+    Attributes:
+        method: Upper-case HTTP method of the refused request.
+        url: Fully resolved URL of the refused request, query string included.
+        attempts: Network attempts this call sent before the refusal; ``0`` when
+            the first one was refused.
+        limit: Limit of the budget that refused the attempt.
+        budget: The ``RequestBudget`` that refused the attempt, to tell which of
+            several open budgets stopped the call; ``None`` on an instance
+            constructed without it.
+    """
+
+    def __init__(
+        self,
+        method: str,
+        url: str,
+        *,
+        attempts: int,
+        limit: int,
+        budget: RequestBudget | None = None,
+    ) -> None:
+        super().__init__(
+            f"Request budget of {limit} network attempts exhausted: refused "
+            f"{method} {url} after {attempts} attempt{'' if attempts == 1 else 's'}"
+        )
+        self.method = method
+        self.url = url
+        self.attempts = attempts
+        self.limit = limit
+        self.budget = budget
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        kwargs = {"attempts": self.attempts, "limit": self.limit, "budget": self.budget}
+        return _reduce(
+            self, (self.method, self.url), kwargs, ("method", "url", *kwargs)
+        )
 
 
 class CacheError(DiscogsError):

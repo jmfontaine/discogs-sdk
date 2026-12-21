@@ -16,7 +16,13 @@ any event. The endings are:
 - a transport failure (the call raises `DiscogsConnectionError`): `source="network"`, `status_code=None`,
   `error="DiscogsConnectionError"`, and `attempts` counting every attempt sent, the failed ones included;
 - a request `cache_only()` refuses (the call raises `CacheMissError`): `source="miss"`, `status_code=None`,
-  `attempts=0`, `error="CacheMissError"`.
+  `attempts=0`, `error="CacheMissError"`;
+- a request whose first attempt a [request budget](errors-and-retries.md#request-budgets) refuses (the call raises
+  `RequestBudgetExhaustedError`): `source="refused"`, `status_code=None`, `attempts=0`,
+  `error="RequestBudgetExhaustedError"`;
+- a retry a request budget refuses (the call raises `RequestBudgetExhaustedError`): `source="network"`, with the
+  `status_code` and `ratelimit` of the last attempt (`None` when it ended in a transport failure), `attempts` counting
+  the attempts sent, and `error="RequestBudgetExhaustedError"`.
 
 Intermediate retried attempts do not emit; the one event carries `attempts`. A cache hit rejected because the entry no
 longer parses (see [Caching](caching.md)) adds no event: the call's event describes how it ended, the network fetch
@@ -27,13 +33,13 @@ keep it cheap and never block in it, because the async client calls it from the 
 |---|---|
 | `method` | Upper-case HTTP method |
 | `url` | Fully resolved URL, query string included |
-| `status_code` | Status of the response that ended the call; `None` without one (a transport failure, a miss) |
-| `source` | `"network"`, `"cache"` or `"miss"` |
-| `elapsed_ms` | Final network attempt, or the cache lookup (`0.0` for a miss that needed no lookup) |
-| `attempts` | Network attempts sent for this call, failed ones included, at most `max_retries + 1` (`1` = no retry, `4` = the default limit reached); `0` on a cache hit or a miss |
+| `status_code` | Status of the cached response on a hit, otherwise of the response to the call's last attempt; `None` without one (a transport failure, a miss, a refused first attempt) |
+| `source` | `"network"`, `"cache"`, `"miss"` or `"refused"` |
+| `elapsed_ms` | Final network attempt, or the cache lookup (`0.0` for a miss or a refused first attempt that needed no lookup) |
+| `attempts` | Network attempts sent for this call, failed ones included, at most `max_retries + 1` (`1` = no retry, `4` = the default limit reached); `0` on a cache hit, a miss or a refused first attempt |
 | `stored` | Whether this call wrote the response to the cache; a body the SDK parses is written only once it has parsed, a read still in flight when the cache was cleared writes nothing, and a store the cache raised on (logged as a warning) counts as nothing written |
 | `ratelimit` | `RateLimit` from the final response; always `None` without a live response |
-| `error` | Class name of the exception the call raises when there is no response (`"DiscogsConnectionError"`, `"CacheMissError"`); `None` otherwise, an error status included |
+| `error` | Class name of the exception the call raises when `status_code` does not account for it (`"DiscogsConnectionError"`, `"CacheMissError"`, `"RequestBudgetExhaustedError"`); `None` otherwise, an error status included |
 
 A minimal pacing loop:
 

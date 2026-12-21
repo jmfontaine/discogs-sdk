@@ -1,6 +1,7 @@
 from discogs_sdk._async._client import AsyncDiscogs
 from discogs_sdk._async._paginator import AsyncPage
 from discogs_sdk._base_client import AuthMode, MediaType, resolve_auth_mode
+from discogs_sdk._budget import RequestBudget
 from discogs_sdk._cache import CacheEntry, MemoryCache, ResponseCache, SQLiteCache
 from discogs_sdk._events import RateLimit, RequestEvent
 from discogs_sdk._exceptions import (
@@ -13,6 +14,7 @@ from discogs_sdk._exceptions import (
     ForbiddenError,
     NotFoundError,
     RateLimitError,
+    RequestBudgetExhaustedError,
     ValidationError,
 )
 from discogs_sdk._page_result import PageResult
@@ -100,6 +102,7 @@ __all__ = [
     "MediaType",
     "RateLimit",
     "RequestEvent",
+    "RequestBudget",
     # Caching
     "ResponseCache",
     "CacheEntry",
@@ -115,6 +118,7 @@ __all__ = [
     "ForbiddenError",
     "NotFoundError",
     "RateLimitError",
+    "RequestBudgetExhaustedError",
     "ValidationError",
     # Models
     "Artist",

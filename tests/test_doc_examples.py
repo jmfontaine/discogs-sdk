@@ -440,8 +440,10 @@ DOC_ROUTES: dict[str, DocRoutes] = {
     ),
     "docs/concurrency.md": DocRoutes(routes=(_release,), requests=(RELEASE_GET,)),
     "docs/errors-and-retries.md": DocRoutes(
-        routes=(_identity, _want_put_times_out, _wants, _not_found),
+        routes=(_release, _identity, _want_put_times_out, _wants, _not_found),
         requests=(
+            # Request budgets
+            RELEASE_GET,
             # Settling an ambiguous write: the PUT times out once, one poll finds it
             "GET /oauth/identity",
             f"PUT {WANT}",

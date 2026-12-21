@@ -13,9 +13,13 @@ client, set it on that client.
 The SDK disables automatic redirects for every request it sends, reads and writes alike, overriding your client's
 `follow_redirects` for those requests. A write's next hop would be sent after the first may already have made the
 change, and a read's next hop would be an extra request that neither the request event nor a request budget, such as
-the `max_requests` of `releases_added_since()`, counts. Any final response outside 2xx, a redirect or
-`304 Not Modified` included, raises `DiscogsAPIError` with that status, so a redirected request raises with the
-redirect status instead of requesting its target.
+`client.request_budget()` or the `max_requests` of `releases_added_since()`, counts. Any final response outside 2xx,
+a redirect or `304 Not Modified` included, raises `DiscogsAPIError` with that status, so a redirected request raises
+with the redirect status instead of requesting its target.
+
+The SDK sees each attempt as one request. If your client's transport retries failed connections
+(`httpx2.HTTPTransport(retries=...)`), or its own authentication answers a challenge with a second request, those
+extra requests happen inside one attempt: request events, `max_retries` and request budgets count it once.
 
 Your client's default query parameters (`params=`) are added to every request. A parameter of the same name that the
 SDK sends, or that a pagination `next` link carries, wins over the default, so each later page keeps its own page
