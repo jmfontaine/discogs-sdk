@@ -255,9 +255,10 @@ local files. After a refresh, `just endpoints-coverage` checks the new examples 
 only `is_offensive` (a boolean). Both `num_have` and `num_want` were absent. Treat that as an observation, not a
 model requirement. Check `raw` again if the live test fails.
 
-For price suggestions, read `conditions` to send the request. A successful `{}` means no suggestions. Only the
-specific 404 for missing seller settings skips this check locally, and it fails on GitHub Actions.
-`tests/test_integration_payload_checks.py` covers both outcomes and rejects unrelated 404s.
+For price suggestions, read `conditions` to send the request. A successful `{}` means no suggestions. The test
+account has no seller settings and stays that way, so Discogs answers it with a specific 404. The test pins that
+exact 404 and skips, locally and on GitHub Actions; any other 404 fails it. No price payload is checked live; the
+mocked cases in `tests/test_integration_payload_checks.py` cover the payload, the skip and unrelated 404s.
 
 ### User-Agent Required
 

@@ -173,7 +173,7 @@ just test-integration      # Personal token, and OAuth when its tokens are set
 ```
 
 `just test-integration` needs `DISCOGS_TOKEN`. If Discogs reports that the account has no seller settings, the price
-suggestions test skips locally and fails on GitHub Actions. Complete the test account's seller settings to run that check.
+suggestions test skips: it checks prices only for an account that has them.
 
 **Use a disposable test account.** Some of these tests mutate account data: they add and remove collection
 instances, wantlist entries and folders. They only touch what they create, and skip a wantlist entry that already
