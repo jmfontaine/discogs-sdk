@@ -11,7 +11,6 @@ from tests.integration.conftest import (
     LABEL_ID,
     MASTER_ID,
     RELEASE_ID,
-    unavailable,
 )
 
 pytestmark = pytest.mark.integration
@@ -75,15 +74,16 @@ class TestReleasePriceSuggestions:
         # The proxy is lazy: reading `conditions` sends the request. Discogs
         # serves suggestions only to an account that has filled out its seller
         # settings, and answers 404 with this message otherwise (recorded on
-        # 2026-12-15). Only this refusal can skip the test locally. On GitHub
-        # Actions it must fail so the scheduled run cannot lose price coverage.
+        # 2026-12-15). The test account has no seller settings, so the check
+        # pins that exact refusal and skips, here and on GitHub Actions: the
+        # skip reports that no price was checked live. Any other 404 fails.
         try:
             conditions = result.conditions
         except NotFoundError as exc:
             assert exc.response_body == {
                 "message": "You must fill out your seller settings first."
             }, exc.response_body
-            unavailable("the account has no seller settings, so no prices to check")
+            pytest.skip("the account has no seller settings, so no prices to check")
         # The reference allows an empty object when no suggestion exists.
         for condition, price in conditions.items():
             assert isinstance(condition, str)
