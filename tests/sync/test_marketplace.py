@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 import pytest
-import respx
 
 from discogs_sdk._exceptions import NotFoundError
 from discogs_sdk.models.marketplace import ListingCreated, Order, OrderMessage
@@ -45,15 +44,13 @@ class TestMarketplaceListings:
         assert respx_mock.calls.call_count == 0
 
     def test_get_resolves(self, client, respx_mock):
-        respx_mock.get("/marketplace/listings/123").mock(
-            return_value=respx.MockResponse(200, json=make_listing())
-        )
+        respx_mock.get("/marketplace/listings/123").respond(200, json=make_listing())
         lazy = client.marketplace.listings.get(123)
         assert lazy.id == 123
 
     def test_create_returns_the_acknowledged_identifier(self, client, respx_mock):
-        route = respx_mock.post("/marketplace/listings").mock(
-            return_value=respx.MockResponse(201, json=make_listing_created())
+        route = respx_mock.post("/marketplace/listings").respond(
+            201, json=make_listing_created()
         )
         result = client.marketplace.listings.create(
             release_id=400027, condition="Mint (M)", price=9.99
@@ -76,16 +73,14 @@ class TestMarketplaceListings:
         assert not hasattr(result, "price")
 
     def test_update(self, client, respx_mock):
-        route = respx_mock.post("/marketplace/listings/123").mock(
-            return_value=respx.MockResponse(204)
-        )
+        route = respx_mock.post("/marketplace/listings/123").respond(204)
         client.marketplace.listings.update(123, price=12.99)
         assert json.loads(route.calls.last.request.content) == {"price": 12.99}
         assert not route.calls.last.request.url.params
 
     def test_update_error(self, client, respx_mock):
-        respx_mock.post("/marketplace/listings/123").mock(
-            return_value=respx.MockResponse(404, json={"message": "Not Found"})
+        respx_mock.post("/marketplace/listings/123").respond(
+            404, json={"message": "Not Found"}
         )
         with pytest.raises(NotFoundError):
             client.marketplace.listings.update(123, price=12.99)
@@ -105,9 +100,7 @@ class TestMarketplaceListings:
         ],
     )
     def test_update_sends_only_given_fields(self, client, respx_mock, fields, body):
-        route = respx_mock.post("/marketplace/listings/123").mock(
-            return_value=respx.MockResponse(204)
-        )
+        route = respx_mock.post("/marketplace/listings/123").respond(204)
         client.marketplace.listings.update(123, **fields)
         assert json.loads(route.calls[0].request.content) == body
 
@@ -133,8 +126,8 @@ class TestMarketplaceListings:
         ],
     )
     def test_create_sends_only_given_fields(self, client, respx_mock, fields, body):
-        route = respx_mock.post("/marketplace/listings").mock(
-            return_value=respx.MockResponse(201, json=make_listing_created())
+        route = respx_mock.post("/marketplace/listings").respond(
+            201, json=make_listing_created()
         )
         client.marketplace.listings.create(
             release_id=352665, condition="Mint (M)", price=39.99, **fields
@@ -153,14 +146,12 @@ class TestMarketplaceListings:
         assert respx_mock.calls.call_count == 0
 
     def test_delete(self, client, respx_mock):
-        respx_mock.delete("/marketplace/listings/123").mock(
-            return_value=respx.MockResponse(204)
-        )
+        respx_mock.delete("/marketplace/listings/123").respond(204)
         client.marketplace.listings.delete(123)
 
     def test_delete_error(self, client, respx_mock):
-        respx_mock.delete("/marketplace/listings/999").mock(
-            return_value=respx.MockResponse(404, json={"message": "Not Found"})
+        respx_mock.delete("/marketplace/listings/999").respond(
+            404, json={"message": "Not Found"}
         )
         with pytest.raises(NotFoundError):
             client.marketplace.listings.delete(999)
@@ -172,27 +163,21 @@ class TestMarketplaceOrders:
         assert respx_mock.calls.call_count == 0
 
     def test_get_resolves(self, client, respx_mock):
-        respx_mock.get("/marketplace/orders/1-1").mock(
-            return_value=respx.MockResponse(200, json=make_order())
-        )
+        respx_mock.get("/marketplace/orders/1-1").respond(200, json=make_order())
         lazy = client.marketplace.orders.get("1-1")
         assert lazy.id == "1-1"
 
     def test_list_orders(self, client, respx_mock):
-        respx_mock.get("/marketplace/orders").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("orders", [make_order()])
-            )
+        respx_mock.get("/marketplace/orders").respond(
+            200, json=make_paginated_response("orders", [make_order()])
         )
         results = list(client.marketplace.orders.list())
         assert len(results) == 1
         assert isinstance(results[0], Order)
 
     def test_list_with_params(self, client, respx_mock):
-        route = respx_mock.get("/marketplace/orders").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("orders", [make_order()])
-            )
+        route = respx_mock.get("/marketplace/orders").respond(
+            200, json=make_paginated_response("orders", [make_order()])
         )
         results = list(
             client.marketplace.orders.list(
@@ -206,8 +191,8 @@ class TestMarketplaceOrders:
         assert params["sort_order"] == "desc"
 
     def test_update_order(self, client, respx_mock):
-        route = respx_mock.post("/marketplace/orders/1-1").mock(
-            return_value=respx.MockResponse(200, json=make_order(status="Shipped"))
+        route = respx_mock.post("/marketplace/orders/1-1").respond(
+            200, json=make_order(status="Shipped")
         )
         result = client.marketplace.orders.update("1-1", status="Shipped")
         assert result.status == "Shipped"
@@ -235,8 +220,8 @@ class TestMarketplaceOrders:
         ],
     )
     def test_update_sends_only_given_fields(self, client, respx_mock, fields, body):
-        route = respx_mock.post("/marketplace/orders/1-1").mock(
-            return_value=respx.MockResponse(200, json=make_order())
+        route = respx_mock.post("/marketplace/orders/1-1").respond(
+            200, json=make_order()
         )
         client.marketplace.orders.update("1-1", **fields)
         assert json.loads(route.calls[0].request.content) == body
@@ -255,10 +240,8 @@ class TestOrderMessages:
         assert respx_mock.calls.call_count == 0
 
     def test_list_messages(self, client, respx_mock):
-        respx_mock.get("/marketplace/orders/1-1/messages").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("messages", [make_order_message()])
-            )
+        respx_mock.get("/marketplace/orders/1-1/messages").respond(
+            200, json=make_paginated_response("messages", [make_order_message()])
         )
         lazy = client.marketplace.orders.get("1-1")
         results = list(lazy.messages.list())
@@ -266,10 +249,8 @@ class TestOrderMessages:
         assert isinstance(results[0], OrderMessage)
 
     def test_create_message(self, client, respx_mock):
-        route = respx_mock.post("/marketplace/orders/1-1/messages").mock(
-            return_value=respx.MockResponse(
-                200, json=make_order_message(message="Shipped!")
-            )
+        route = respx_mock.post("/marketplace/orders/1-1/messages").respond(
+            200, json=make_order_message(message="Shipped!")
         )
         lazy = client.marketplace.orders.get("1-1")
         result = lazy.messages.create(message="Shipped!")
@@ -279,10 +260,8 @@ class TestOrderMessages:
         assert not route.calls.last.request.url.params
 
     def test_create_message_with_status(self, client, respx_mock):
-        route = respx_mock.post("/marketplace/orders/1-1/messages").mock(
-            return_value=respx.MockResponse(
-                200, json=make_order_message(message="Shipped!")
-            )
+        route = respx_mock.post("/marketplace/orders/1-1/messages").respond(
+            200, json=make_order_message(message="Shipped!")
         )
         lazy = client.marketplace.orders.get("1-1")
         result = lazy.messages.create(message="Shipped!", status="Shipped")
@@ -301,15 +280,13 @@ class TestMarketplaceFee:
         assert respx_mock.calls.call_count == 0
 
     def test_fee_without_currency(self, client, respx_mock):
-        respx_mock.get("/marketplace/fee/10.0").mock(
-            return_value=respx.MockResponse(200, json=make_fee())
-        )
+        respx_mock.get("/marketplace/fee/10.0").respond(200, json=make_fee())
         lazy = client.marketplace.fee.get(price=10.0)
         assert lazy.value == 0.99
 
     def test_fee_with_currency(self, client, respx_mock):
-        respx_mock.get("/marketplace/fee/10.0/EUR").mock(
-            return_value=respx.MockResponse(200, json=make_fee(currency="EUR"))
+        respx_mock.get("/marketplace/fee/10.0/EUR").respond(
+            200, json=make_fee(currency="EUR")
         )
         lazy = client.marketplace.fee.get(price=10.0, currency="EUR")
         assert lazy.currency == "EUR"
@@ -321,15 +298,15 @@ class TestListingCurrencySelection:
         assert respx_mock.calls.call_count == 0
 
     def test_listing_sends_requested_currency(self, client, respx_mock):
-        route = respx_mock.get("/marketplace/listings/123").mock(
-            return_value=respx.MockResponse(200, json=make_listing())
+        route = respx_mock.get("/marketplace/listings/123").respond(
+            200, json=make_listing()
         )
         _ = client.marketplace.listings.get(123, curr_abbr="EUR").id
         assert route.calls[0].request.url.params["curr_abbr"] == "EUR"
 
     def test_listing_without_currency_sends_no_parameter(self, client, respx_mock):
-        route = respx_mock.get("/marketplace/listings/123").mock(
-            return_value=respx.MockResponse(200, json=make_listing())
+        route = respx_mock.get("/marketplace/listings/123").respond(
+            200, json=make_listing()
         )
         _ = client.marketplace.listings.get(123).id
         assert "curr_abbr" not in route.calls[0].request.url.params
@@ -337,10 +314,8 @@ class TestListingCurrencySelection:
 
 class TestOrderFilters:
     def test_date_range_is_sent_as_supplied(self, client, respx_mock):
-        route = respx_mock.get("/marketplace/orders").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("orders", [make_order()])
-            )
+        route = respx_mock.get("/marketplace/orders").respond(
+            200, json=make_paginated_response("orders", [make_order()])
         )
 
         page = client.marketplace.orders.list(
@@ -359,10 +334,8 @@ class TestOrderFilters:
     def test_both_archive_states_reach_the_api(
         self, client, respx_mock, archived, expected
     ):
-        route = respx_mock.get("/marketplace/orders").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("orders", [make_order()])
-            )
+        route = respx_mock.get("/marketplace/orders").respond(
+            200, json=make_paginated_response("orders", [make_order()])
         )
 
         _ = list(client.marketplace.orders.list(archived=archived))
@@ -370,10 +343,8 @@ class TestOrderFilters:
         assert route.calls[0].request.url.params["archived"] == expected
 
     def test_omitting_archived_sends_no_parameter(self, client, respx_mock):
-        route = respx_mock.get("/marketplace/orders").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("orders", [make_order()])
-            )
+        route = respx_mock.get("/marketplace/orders").respond(
+            200, json=make_paginated_response("orders", [make_order()])
         )
 
         _ = list(client.marketplace.orders.list())

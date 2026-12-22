@@ -149,13 +149,11 @@ class TestUploadJobId:
 
 class TestUploadsList:
     def test_list(self, client, respx_mock):
-        route = respx_mock.get("/inventory/upload").mock(
-            return_value=respx.MockResponse(
-                200,
-                json=make_paginated_response(
-                    "items", [make_upload(), make_upload_completed(id=2)]
-                ),
-            )
+        route = respx_mock.get("/inventory/upload").respond(
+            200,
+            json=make_paginated_response(
+                "items", [make_upload(), make_upload_completed(id=2)]
+            ),
         )
         results = list(client.uploads.list(page=2, per_page=50))
         params = route.calls.last.request.url.params
@@ -173,30 +171,22 @@ class TestUploadsGet:
         assert respx_mock.calls.call_count == 0
 
     def test_get_resolves(self, client, respx_mock):
-        respx_mock.get("/inventory/upload/1").mock(
-            return_value=respx.MockResponse(200, json=make_upload())
-        )
+        respx_mock.get("/inventory/upload/1").respond(200, json=make_upload())
         lazy = client.uploads.get(1)
         assert lazy.id == 1
 
     def test_completed_upload_returns_its_results_string(self, client, respx_mock):
-        respx_mock.get("/inventory/upload/1").mock(
-            return_value=respx.MockResponse(200, json=make_upload_completed())
-        )
+        respx_mock.get("/inventory/upload/1").respond(200, json=make_upload_completed())
         result = client.uploads.get(1)
         assert result.results == "CSV file contains 1 records.<p>Processed 1 records."
 
     def test_pending_upload_has_no_results(self, client, respx_mock):
-        respx_mock.get("/inventory/upload/1").mock(
-            return_value=respx.MockResponse(200, json=make_upload())
-        )
+        respx_mock.get("/inventory/upload/1").respond(200, json=make_upload())
         assert client.uploads.get(1).results is None
 
     def test_null_results_stays_none(self, client, respx_mock):
         body = make_upload() | {"results": None}
-        respx_mock.get("/inventory/upload/1").mock(
-            return_value=respx.MockResponse(200, json=body)
-        )
+        respx_mock.get("/inventory/upload/1").respond(200, json=body)
         assert client.uploads.get(1).results is None
 
 

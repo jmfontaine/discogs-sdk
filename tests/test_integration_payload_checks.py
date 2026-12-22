@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import pydantic
 import pytest
-import respx
 from _pytest.outcomes import Skipped
 
 from discogs_sdk import Discogs
@@ -50,9 +49,7 @@ class TestPriceSuggestionsCheck:
         ids=["prices", "empty"],
     )
     def test_sends_its_request_and_accepts_valid_bodies(self, client, respx_mock, body):
-        route = respx_mock.get(PRICE_SUGGESTIONS_PATH).mock(
-            return_value=respx.MockResponse(200, json=body)
-        )
+        route = respx_mock.get(PRICE_SUGGESTIONS_PATH).respond(200, json=body)
         check_price_suggestions(client)
         assert route.call_count == 1
 
@@ -69,8 +66,8 @@ class TestPriceSuggestionsCheck:
     def test_rejects_a_condition_that_is_not_a_price(
         self, client, respx_mock, condition
     ):
-        respx_mock.get(PRICE_SUGGESTIONS_PATH).mock(
-            return_value=respx.MockResponse(200, json={"Mint (M)": condition})
+        respx_mock.get(PRICE_SUGGESTIONS_PATH).respond(
+            200, json={"Mint (M)": condition}
         )
         with pytest.raises(pydantic.ValidationError):
             check_price_suggestions(client)
@@ -85,15 +82,13 @@ class TestPriceSuggestionsCheck:
             monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
         else:
             monkeypatch.setenv("GITHUB_ACTIONS", github_actions)
-        respx_mock.get(PRICE_SUGGESTIONS_PATH).mock(
-            return_value=respx.MockResponse(404, json=NO_SELLER_SETTINGS)
-        )
+        respx_mock.get(PRICE_SUGGESTIONS_PATH).respond(404, json=NO_SELLER_SETTINGS)
         with pytest.raises(Skipped, match="seller settings"):
             check_price_suggestions(client)
 
     def test_other_not_found_fails(self, client, respx_mock):
-        respx_mock.get(PRICE_SUGGESTIONS_PATH).mock(
-            return_value=respx.MockResponse(404, json={"message": "Release not found."})
+        respx_mock.get(PRICE_SUGGESTIONS_PATH).respond(
+            404, json={"message": "Release not found."}
         )
         with pytest.raises(AssertionError):
             check_price_suggestions(client)
@@ -101,9 +96,7 @@ class TestPriceSuggestionsCheck:
 
 class TestStatsCheck:
     def test_accepts_the_recorded_live_shape(self, client, respx_mock):
-        route = respx_mock.get(STATS_PATH).mock(
-            return_value=respx.MockResponse(200, json={"is_offensive": False})
-        )
+        route = respx_mock.get(STATS_PATH).respond(200, json={"is_offensive": False})
         check_stats(client)
         assert route.call_count == 1
 
@@ -118,6 +111,6 @@ class TestStatsCheck:
         ids=["empty", "documented-shape", "extra-keys", "flag-not-a-bool"],
     )
     def test_rejects_any_other_shape(self, client, respx_mock, body):
-        respx_mock.get(STATS_PATH).mock(return_value=respx.MockResponse(200, json=body))
+        respx_mock.get(STATS_PATH).respond(200, json=body)
         with pytest.raises(AssertionError):
             check_stats(client)

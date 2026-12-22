@@ -462,10 +462,8 @@ class TestCollectionLifecycle:
 
     def test_failed_creation_deletes_nothing(self, client, scratch_folder):
         with mock_router() as router:
-            router.post(f"{FOLDER_PATH}/{CRUD_RELEASE_ID}").mock(
-                return_value=respx.MockResponse(
-                    422, json={"message": "Cannot add to this folder"}
-                )
+            router.post(f"{FOLDER_PATH}/{CRUD_RELEASE_ID}").respond(
+                422, json={"message": "Cannot add to this folder"}
             )
 
             with pytest.raises(Exception, match="Cannot add to this folder"):
@@ -797,8 +795,8 @@ class TestWantlistLifecycle:
             router.put(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(
                 201, json={"id": CRUD_RELEASE_ID, "notes": ""}
             )
-            router.post(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").mock(
-                return_value=respx.MockResponse(500, json={"message": "boom"})
+            router.post(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(
+                500, json={"message": "boom"}
             )
             deleted = router.delete(f"{WANTLIST_PATH}/{CRUD_RELEASE_ID}").respond(204)
 

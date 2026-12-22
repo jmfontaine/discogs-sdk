@@ -23,9 +23,7 @@ class TestCreation:
 
 class TestResolve:
     async def test_await_triggers_http(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         lazy = client.releases.get(400027)
         result = await lazy
         assert isinstance(result, Release)
@@ -34,18 +32,14 @@ class TestResolve:
         assert respx_mock.calls.call_count == 1
 
     async def test_second_await_cached(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         lazy = client.releases.get(400027)
         await lazy
         await lazy
         assert respx_mock.calls.call_count == 1
 
     async def test_error_raises(self, client, respx_mock):
-        respx_mock.get("/releases/999").mock(
-            return_value=respx.MockResponse(404, json={"message": "Not Found"})
-        )
+        respx_mock.get("/releases/999").respond(404, json={"message": "Not Found"})
         lazy = client.releases.get(999)
         with pytest.raises(NotFoundError):
             await lazy
@@ -133,8 +127,8 @@ class TestConcurrentAwaits:
     ):
         # A task already queued when the fetch fails runs before the fetch's done
         # callback clears the slot; it must start a request, not get the failure.
-        route = respx_mock.get("/releases/352665").mock(
-            return_value=respx.MockResponse(200, json=make_release(id=352665))
+        route = respx_mock.get("/releases/352665").respond(
+            200, json=make_release(id=352665)
         )
 
         async def failed():
@@ -223,9 +217,7 @@ class TestAttributeAccess:
         assert respx_mock.calls.call_count == 0
 
     async def test_data_attr_after_await(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         lazy = client.releases.get(400027)
         await lazy
         assert lazy.title == "The Downward Spiral"
@@ -239,9 +231,7 @@ class TestGetItem:
         assert respx_mock.calls.call_count == 0
 
     async def test_getitem_after_await(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         lazy = client.releases.get(400027)
         await lazy
         # Pydantic models don't support subscript by default, so this should raise
@@ -273,9 +263,7 @@ class TestSubResources:
 
 class TestReadOnly:
     async def test_field_assignment_raises_before_any_request(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         lazy = client.releases.get(400027)
         with pytest.raises(AttributeError, match="'title'.*read-only"):
             lazy.title = "x"
@@ -284,9 +272,7 @@ class TestReadOnly:
         assert lazy.title == "The Downward Spiral"
 
     async def test_field_assignment_raises_after_await(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         lazy = client.releases.get(400027)
         await lazy
         with pytest.raises(AttributeError, match="'title'.*read-only"):
@@ -313,9 +299,7 @@ class TestRepr:
         assert "/releases/400027" in r
 
     async def test_repr_after_resolve(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         lazy = client.releases.get(400027)
         await lazy
         r = repr(lazy)
@@ -324,9 +308,7 @@ class TestRepr:
 
 class TestTypedSurface:
     async def test_await_returns_the_concrete_model(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         resolved = await client.releases.get(400027)
         assert isinstance(resolved, Release)
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 import pytest
-import respx
 
 from discogs_sdk._exceptions import NotFoundError
 from discogs_sdk.models.collection import (
@@ -28,16 +27,14 @@ from tests.conftest import (
 class TestCollectionFoldersList:
     async def test_returns_list_not_page(self, client, respx_mock):
         """Non-paginated: returns list[CollectionFolder], not AsyncPage."""
-        respx_mock.get("/users/trent_reznor/collection/folders").mock(
-            return_value=respx.MockResponse(
-                200,
-                json={
-                    "folders": [
-                        make_collection_folder(id=0),
-                        make_collection_folder(id=1, name="Custom"),
-                    ]
-                },
-            )
+        respx_mock.get("/users/trent_reznor/collection/folders").respond(
+            200,
+            json={
+                "folders": [
+                    make_collection_folder(id=0),
+                    make_collection_folder(id=1, name="Custom"),
+                ]
+            },
         )
         lazy = client.users.get("trent_reznor")
         result = await lazy.collection.folders.list()
@@ -58,8 +55,8 @@ class TestCollectionFoldersGet:
         assert respx_mock.calls.call_count == 0
 
     async def test_get_resolves(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/collection/folders/0").mock(
-            return_value=respx.MockResponse(200, json=make_collection_folder())
+        respx_mock.get("/users/trent_reznor/collection/folders/0").respond(
+            200, json=make_collection_folder()
         )
         lazy = client.users.get("trent_reznor")
         result = await lazy.collection.folders.get(0)
@@ -69,10 +66,8 @@ class TestCollectionFoldersGet:
 
 class TestCollectionFoldersCRUD:
     async def test_create(self, client, respx_mock):
-        route = respx_mock.post("/users/trent_reznor/collection/folders").mock(
-            return_value=respx.MockResponse(
-                201, json=make_collection_folder(id=2, name="New")
-            )
+        route = respx_mock.post("/users/trent_reznor/collection/folders").respond(
+            201, json=make_collection_folder(id=2, name="New")
         )
         lazy = client.users.get("trent_reznor")
         result = await lazy.collection.folders.create(name="New")
@@ -83,10 +78,8 @@ class TestCollectionFoldersCRUD:
         assert not request.url.params
 
     async def test_update(self, client, respx_mock):
-        route = respx_mock.post("/users/trent_reznor/collection/folders/2").mock(
-            return_value=respx.MockResponse(
-                200, json=make_collection_folder(id=2, name="Renamed")
-            )
+        route = respx_mock.post("/users/trent_reznor/collection/folders/2").respond(
+            200, json=make_collection_folder(id=2, name="Renamed")
         )
         lazy = client.users.get("trent_reznor")
         result = await lazy.collection.folders.update(2, name="Renamed")
@@ -96,15 +89,13 @@ class TestCollectionFoldersCRUD:
         assert not request.url.params
 
     async def test_delete(self, client, respx_mock):
-        respx_mock.delete("/users/trent_reznor/collection/folders/2").mock(
-            return_value=respx.MockResponse(204)
-        )
+        respx_mock.delete("/users/trent_reznor/collection/folders/2").respond(204)
         lazy = client.users.get("trent_reznor")
         await lazy.collection.folders.delete(2)
 
     async def test_delete_error(self, client, respx_mock):
-        respx_mock.delete("/users/trent_reznor/collection/folders/999").mock(
-            return_value=respx.MockResponse(404, json={"message": "Not Found"})
+        respx_mock.delete("/users/trent_reznor/collection/folders/999").respond(
+            404, json={"message": "Not Found"}
         )
         lazy = client.users.get("trent_reznor")
         with pytest.raises(NotFoundError):
@@ -115,11 +106,9 @@ class TestFolderReleases:
     async def test_list(self, client, respx_mock):
         route = respx_mock.get(
             "/users/trent_reznor/collection/folders/0/releases"
-        ).mock(
-            return_value=respx.MockResponse(
-                200,
-                json=make_paginated_response("releases", [make_collection_item()]),
-            )
+        ).respond(
+            200,
+            json=make_paginated_response("releases", [make_collection_item()]),
         )
         lazy = client.users.get("trent_reznor")
         folder = lazy.collection.folders.get(0)
@@ -132,11 +121,9 @@ class TestFolderReleases:
     async def test_list_sends_every_filter(self, client, respx_mock):
         route = respx_mock.get(
             "/users/trent_reznor/collection/folders/0/releases"
-        ).mock(
-            return_value=respx.MockResponse(
-                200,
-                json=make_paginated_response("releases", [make_collection_item()]),
-            )
+        ).respond(
+            200,
+            json=make_paginated_response("releases", [make_collection_item()]),
         )
         folder = client.users.get("trent_reznor").collection.folders.get(0)
         _ = [
@@ -154,11 +141,7 @@ class TestFolderReleases:
     async def test_create_returns_the_new_instance_identity(self, client, respx_mock):
         route = respx_mock.post(
             "/users/trent_reznor/collection/folders/1/releases/352665"
-        ).mock(
-            return_value=respx.MockResponse(
-                201, json=make_collection_instance_created(instance_id=20)
-            )
-        )
+        ).respond(201, json=make_collection_instance_created(instance_id=20))
         folder = client.users.get("trent_reznor").collection.folders.get(1)
 
         created = await folder.releases.create(release_id=352665)
@@ -171,9 +154,9 @@ class TestFolderReleases:
         assert created.resource_url.endswith("/instances/20")
 
     async def test_create_error(self, client, respx_mock):
-        respx_mock.post("/users/trent_reznor/collection/folders/1/releases/999").mock(
-            return_value=respx.MockResponse(404, json={"message": "Not Found"})
-        )
+        respx_mock.post(
+            "/users/trent_reznor/collection/folders/1/releases/999"
+        ).respond(404, json={"message": "Not Found"})
         lazy = client.users.get("trent_reznor")
         folder = lazy.collection.folders.get(1)
         with pytest.raises(NotFoundError):
@@ -204,7 +187,7 @@ class TestDeepChaining:
     async def test_instance_fields_update(self, client, respx_mock):
         route = respx_mock.post(
             "/users/trent_reznor/collection/folders/3/releases/400027/instances/42/fields/1"
-        ).mock(return_value=respx.MockResponse(204))
+        ).respond(204)
         lazy = client.users.get("trent_reznor")
         folder = lazy.collection.folders.get(3)
         ref = folder.releases.get(400027)
@@ -216,7 +199,7 @@ class TestDeepChaining:
     async def test_instance_fields_update_error(self, client, respx_mock):
         respx_mock.post(
             "/users/trent_reznor/collection/folders/3/releases/400027/instances/42/fields/1"
-        ).mock(return_value=respx.MockResponse(404, json={"message": "Not Found"}))
+        ).respond(404, json={"message": "Not Found"})
         lazy = client.users.get("trent_reznor")
         folder = lazy.collection.folders.get(3)
         instance = folder.releases.get(400027).instances.get(42)
@@ -228,7 +211,7 @@ class TestCollectionInstances:
     async def test_update(self, client, respx_mock):
         route = respx_mock.post(
             "/users/trent_reznor/collection/folders/0/releases/400027/instances/1"
-        ).mock(return_value=respx.MockResponse(204))
+        ).respond(204)
         lazy = client.users.get("trent_reznor")
         folder = lazy.collection.folders.get(0)
         ref = folder.releases.get(400027)
@@ -239,7 +222,7 @@ class TestCollectionInstances:
     async def test_update_error(self, client, respx_mock):
         respx_mock.post(
             "/users/trent_reznor/collection/folders/0/releases/400027/instances/1"
-        ).mock(return_value=respx.MockResponse(404, json={"message": "Not Found"}))
+        ).respond(404, json={"message": "Not Found"})
         lazy = client.users.get("trent_reznor")
         folder = lazy.collection.folders.get(0)
         ref = folder.releases.get(400027)
@@ -260,7 +243,7 @@ class TestCollectionInstances:
     ):
         route = respx_mock.post(
             "/users/trent_reznor/collection/folders/0/releases/400027/instances/1"
-        ).mock(return_value=respx.MockResponse(204))
+        ).respond(204)
         ref = client.users.get("trent_reznor").collection.folders.get(0)
         await ref.releases.get(400027).instances.update(1, **fields)
         assert json.loads(route.calls[0].request.content) == body
@@ -274,7 +257,7 @@ class TestCollectionInstances:
     async def test_delete(self, client, respx_mock):
         respx_mock.delete(
             "/users/trent_reznor/collection/folders/0/releases/400027/instances/1"
-        ).mock(return_value=respx.MockResponse(204))
+        ).respond(204)
         lazy = client.users.get("trent_reznor")
         folder = lazy.collection.folders.get(0)
         ref = folder.releases.get(400027)
@@ -283,7 +266,7 @@ class TestCollectionInstances:
     async def test_delete_error(self, client, respx_mock):
         respx_mock.delete(
             "/users/trent_reznor/collection/folders/0/releases/400027/instances/1"
-        ).mock(return_value=respx.MockResponse(404, json={"message": "Not Found"}))
+        ).respond(404, json={"message": "Not Found"})
         lazy = client.users.get("trent_reznor")
         folder = lazy.collection.folders.get(0)
         ref = folder.releases.get(400027)
@@ -293,11 +276,9 @@ class TestCollectionInstances:
 
 class TestCollectionReleases:
     async def test_cross_folder_list(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/collection/releases/400027").mock(
-            return_value=respx.MockResponse(
-                200,
-                json=make_paginated_response("releases", [make_collection_item()]),
-            )
+        respx_mock.get("/users/trent_reznor/collection/releases/400027").respond(
+            200,
+            json=make_paginated_response("releases", [make_collection_item()]),
         )
         lazy = client.users.get("trent_reznor")
         ref = lazy.collection.releases.get(400027)
@@ -308,10 +289,8 @@ class TestCollectionReleases:
 
 class TestCollectionFields:
     async def test_list_returns_list_not_page(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/collection/fields").mock(
-            return_value=respx.MockResponse(
-                200, json={"fields": [make_collection_field()]}
-            )
+        respx_mock.get("/users/trent_reznor/collection/fields").respond(
+            200, json={"fields": [make_collection_field()]}
         )
         lazy = client.users.get("trent_reznor")
         result = await lazy.collection.fields.list()
@@ -327,8 +306,8 @@ class TestCollectionFields:
 
 class TestCollectionValue:
     async def test_get(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/collection/value").mock(
-            return_value=respx.MockResponse(200, json=make_collection_value())
+        respx_mock.get("/users/trent_reznor/collection/value").respond(
+            200, json=make_collection_value()
         )
         lazy = client.users.get("trent_reznor")
         result = await lazy.collection.value.get()
@@ -338,18 +317,16 @@ class TestCollectionValue:
 
 class TestCollectionModels:
     async def test_folder_required_fields(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/collection/folders/0").mock(
-            return_value=respx.MockResponse(200, json={"id": 0, "name": "All"})
+        respx_mock.get("/users/trent_reznor/collection/folders/0").respond(
+            200, json={"id": 0, "name": "All"}
         )
         lazy = client.users.get("trent_reznor")
         result = await lazy.collection.folders.get(0)
         assert result.count is None
 
     async def test_folder_extra_allow(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/collection/folders/0").mock(
-            return_value=respx.MockResponse(
-                200, json={"id": 0, "name": "All", "_unknown_extra_field": "test"}
-            )
+        respx_mock.get("/users/trent_reznor/collection/folders/0").respond(
+            200, json={"id": 0, "name": "All", "_unknown_extra_field": "test"}
         )
         lazy = client.users.get("trent_reznor")
         result = await lazy.collection.folders.get(0)
