@@ -73,6 +73,22 @@ class TestRetryOn429:
         mock_sleep.assert_called_once()
         assert mock_sleep.call_args[0][0] == float(seconds)
 
+    async def test_a_zero_retry_after_still_sleeps_before_retrying(
+        self, client, respx_mock
+    ):
+        responses = iter(
+            [
+                respx.MockResponse(429, json={}, headers={"Retry-After": "0"}),
+                respx.MockResponse(200, json=make_release()),
+            ]
+        )
+        respx_mock.get("/releases/1").mock(side_effect=lambda req: next(responses))
+
+        with patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
+            await client.releases.get(1)
+
+        mock_sleep.assert_called_once_with(0.0)
+
     async def test_exhausts_retries_raises_rate_limit_error(self, client, respx_mock):
         route = respx_mock.get("/releases/1").mock(
             return_value=respx.MockResponse(

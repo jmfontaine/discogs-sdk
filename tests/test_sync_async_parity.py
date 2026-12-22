@@ -52,6 +52,10 @@ CANCELLED_CLEAR = (
     "only an async call can be cancelled while its post-write cache clear waits for "
     "a worker thread; the sync client runs the clear on the calling thread"
 )
+CANCELLED_STORE = (
+    "only an async call can be cancelled while its cache store waits for a worker "
+    "thread; the sync client stores on the calling thread"
+)
 GENERATED_SURFACE = "checks the generated sync code itself, which has no async twin"
 MODEL_ONLY = (
     "exercises a Pydantic model shared by both clients, not generated code, so one "
@@ -101,6 +105,23 @@ ALLOWED: list[tuple[str, str, str, str, tuple[str, ...]]] = [
         "test_releases.py",
         "TestReleasePriceSuggestions",
         ("test_price_suggestions_subscript_after_await",),
+    ),
+    (
+        CANCELLED_STORE,
+        "async",
+        "test_request_budget.py",
+        "TestInterruption",
+        (
+            "test_a_store_under_way_is_reported_when_cancelled",
+            "test_a_store_failing_while_cancelled_is_logged",
+        ),
+    ),
+    (
+        CONCURRENT_AWAITS,
+        "async",
+        "test_request_budget.py",
+        "TestScopes",
+        ("test_a_shared_lookup_is_paid_by_the_first_awaiter",),
     ),
     (
         CONCURRENT_AWAITS,

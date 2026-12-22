@@ -22,8 +22,8 @@ class ReleasesAddedSince:
         complete: ``True`` when the scan ran to its end: it reached a release
             added before the cutoff, or the search offered no next page. Even
             then the result is complete only if Discogs sorted the search as
-            assumed. ``False`` when ``max_requests`` stopped the scan first, so
-            more releases may be in the window.
+            assumed. ``False`` when ``max_requests`` or an enclosing request
+            budget stopped the scan first, so more releases may be in the window.
     """
 
     releases: list[Release]

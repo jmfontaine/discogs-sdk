@@ -27,6 +27,14 @@ from discogs_sdk._base_client import (
     may_retry_transport_error,
     parse_retry_after,
     raise_for_response,
+    retried_failure,
+)
+from discogs_sdk._budget import (
+    RequestBudget,
+    budget_scope,
+    charge_attempt,
+    exhausted_budget,
+    open_budgets,
 )
 from discogs_sdk._cache import (
     MemoryCache,
@@ -38,8 +46,8 @@ from discogs_sdk._cache import (
     fence_bound,
     store_unless_cleared,
 )
-from discogs_sdk._events import RequestEvent
-from discogs_sdk._exceptions import CacheError, CacheMissError
+from discogs_sdk._events import RateLimit, RequestEvent
+from discogs_sdk._exceptions import CacheError, CacheMissError, DiscogsError
 from discogs_sdk._sync.resources.artists import Artists
 from discogs_sdk._sync.resources.exports import Exports
 from discogs_sdk._sync.resources.labels import Labels
@@ -169,7 +177,9 @@ class Discogs(BaseClient):
                 the request, so keep it cheap and never block in it. Concurrent
                 requests report in completion order, and from several threads
                 the callback can run in several of them at once. Exceptions it
-                raises propagate unchanged.
+                raises propagate unchanged, except while it reports a call inside
+                a request budget ended by a cancellation, an interrupt or another
+                exception the SDK does not handle: that one propagates instead.
         """
         super().__init__(
             token=token,
@@ -274,20 +284,20 @@ class Discogs(BaseClient):
         # credentials and media type always describe the request we asked for.
         headers = self._build_headers()
         build_kwargs["headers"] = headers
-        # build_request() takes no auth, so it only ever sees build_kwargs.
-        kwargs = dict(build_kwargs)
+        # What send() takes beside the request.
+        send_kwargs: dict[str, Any] = {}
         if self._auth_mode != "none":
             # Explicit auth=None disables the client's own handler for this
             # request, so it cannot overwrite the Authorization header we set.
             # Omitted entirely when unauthenticated, preserving custom-client auth.
-            kwargs["auth"] = None
+            send_kwargs["auth"] = None
         # No request follows a redirect, whatever an injected client says. A
         # write's next hop would be sent after the first may have committed, and a
         # transport failure there would be retried as if nothing was sent. A
         # read's next hop is a send no attempt counts, so it would slip past a
         # request budget and the request event. The redirect itself then raises
         # below, like any non-2xx answer.
-        kwargs["follow_redirects"] = False
+        send_kwargs["follow_redirects"] = False
         # An injected client may carry its own authentication that the SDK
         # cannot identify, so its responses must not be shared across clients.
         use_cache = (
@@ -384,191 +394,301 @@ class Discogs(BaseClient):
                 )
             )
             raise miss
-        for attempt in range(self.max_retries + 1):
-            logger.debug("HTTP request: %s %s", method, url)
-            if self._uses_oauth:
-                # A nonce is single-use and the timestamp ages with every retry
-                # delay, so each attempt is signed afresh just before it is sent.
-                # kwargs["headers"] is this same dict.
-                headers["Authorization"] = self._build_oauth_header_for_request()
-            t0 = time.monotonic()  # Unaffected by system clock adjustments (NTP, DST)
-            try:
-                response = self._http_client.request(method, url, **kwargs)
-            except httpx2.RequestError as exc:
-                elapsed_ms = (time.monotonic() - t0) * 1000
-                if attempt == self.max_retries or not may_retry_transport_error(
-                    method, exc
-                ):
-                    logger.debug(
-                        "HTTP connection error after %.0fms: %s", elapsed_ms, exc
+        # The wait before the next attempt (None for none at all), and what a
+        # request budget refusing that attempt reports: the failed attempt it would
+        # have retried, whose error is chained as the cause, and its URL, status,
+        # duration and rate limit for the event.
+        delay: float | None = None
+        failed: DiscogsError | httpx2.Response | None = None
+        last_url = ""
+        last_status: int | None = None
+        last_elapsed_ms = lookup_ms
+        last_ratelimit: RateLimit | None = None
+        # Attempts charged so far, whether this call's event has been emitted, and
+        # whether an attempt is in flight: what an interrupted call reports.
+        attempts = 0
+        stored = False
+        observed = False
+        in_flight = False
+        t0 = 0.0
+        try:
+            for attempt in range(self.max_retries + 1):
+                if delay is not None:
+                    time.sleep(delay)
+                if self._uses_oauth:
+                    # A nonce is single-use and the timestamp ages with every retry
+                    # delay, so each attempt is signed afresh just before it is sent.
+                    # build_kwargs["headers"] is this same dict.
+                    headers["Authorization"] = self._build_oauth_header_for_request()
+                request = self._http_client.build_request(method, url, **build_kwargs)
+                logger.debug("HTTP request: %s %s", method, url)
+                # Charged after any wait and after the request is built, just before
+                # the send: an attempt a budget cannot afford is never sent, and an
+                # interrupted wait or a body that cannot be encoded spends nothing.
+                refusing = charge_attempt(self._budget_key)
+                if refusing is not None:
+                    if attempt == 0:
+                        last_url = str(request.url)
+                    logger.info(
+                        "Request budget of %d attempts refused %s %s after %d attempt(s)",
+                        refusing.limit,
+                        method,
+                        url,
+                        attempt,
                     )
+                    observed = True  # _refuse() emits the call's event
+                    raise self._refuse(
+                        refusing,
+                        method=method,
+                        url=last_url,
+                        attempts=attempt,
+                        status_code=last_status,
+                        elapsed_ms=last_elapsed_ms,
+                        ratelimit=last_ratelimit,
+                    ) from retried_failure(failed)
+                # Nothing that can fail runs between the charge and the send.
+                attempts = attempt + 1
+                failed = None
+                # The attempt in flight, until it ends.
+                last_url = str(request.url)
+                last_status = None
+                last_ratelimit = None
+                # Unaffected by system clock adjustments (NTP, DST).
+                t0 = time.monotonic()
+                in_flight = True
+                try:
+                    response = self._http_client.send(request, **send_kwargs)
+                except httpx2.RequestError as exc:
+                    in_flight = False
+                    elapsed_ms = (time.monotonic() - t0) * 1000
                     failure = connection_error(exc)
-                    # No response, but the call still gets its one event, with
-                    # every attempt counted, before the error leaves.
+                    if attempt == self.max_retries or not may_retry_transport_error(
+                        method, exc
+                    ):
+                        logger.debug(
+                            "HTTP connection error after %.0fms: %s", elapsed_ms, exc
+                        )
+                        # No response, but the call still gets its one event, with
+                        # every attempt counted, before the error leaves.
+                        observed = True
+                        self._observe(
+                            RequestEvent(
+                                method=method.upper(),
+                                url=failed_request_url(exc, url),
+                                status_code=None,
+                                source="network",
+                                elapsed_ms=elapsed_ms,
+                                attempts=attempt + 1,
+                                stored=False,
+                                ratelimit=None,
+                                error=type(failure).__name__,
+                            )
+                        )
+                        raise failure from exc
+                    failure.__cause__ = exc
+                    failed = failure
+                    last_url = failed_request_url(exc, url)
+                    last_elapsed_ms = elapsed_ms
+                    if exhausted_budget(self._budget_key) is not None:
+                        # Refused at the top of the loop, without waiting first.
+                        delay = None
+                        continue
+                    delay = self._retry_delay(attempt)
+                    logger.info(
+                        "Retrying %s %s (attempt %d/%d) after connection error (%.0fms), waiting %.1fs",
+                        method,
+                        url,
+                        attempt + 2,
+                        self.max_retries + 1,
+                        elapsed_ms,
+                        delay,
+                    )
+                    continue
+                in_flight = False
+                elapsed_ms = (time.monotonic() - t0) * 1000
+                ratelimit = self._record_ratelimit(response)
+                last_url = str(response.request.url)
+                last_status = response.status_code
+                last_elapsed_ms = elapsed_ms
+                last_ratelimit = ratelimit
+                logger.debug(
+                    "HTTP response: %s %s -> %d (%.0fms)",
+                    method,
+                    url,
+                    response.status_code,
+                    elapsed_ms,
+                )
+                retry_after = response.headers.get("Retry-After")
+                retryable = (
+                    may_retry_status(method, response.status_code)
+                    and attempt < self.max_retries
+                )
+                if retryable:
+                    server_wait = parse_retry_after(retry_after)
+                    if server_wait is not None and server_wait > MAX_RETRY_AFTER:
+                        logger.info(
+                            "Not retrying %s %s after status %d: Retry-After %.1fs exceeds the %.0fs cap, surfacing the response",
+                            method,
+                            url,
+                            response.status_code,
+                            server_wait,
+                            MAX_RETRY_AFTER,
+                        )
+                        retryable = False
+                if not retryable:
+                    success = 200 <= response.status_code < 300
+                    parse_error: Exception | None = None
+                    # Only a 2xx is returned to the caller, so only a 2xx is parsed:
+                    # any other status raises below instead.
+                    if parse is not None and success:
+                        try:
+                            parsed = parse(response.json())
+                        except Exception as exc:  # noqa: BLE001 - raised after the event
+                            parse_error = exc
+                    stored = False
+                    # A body that failed to parse would fail on every hit too, so only
+                    # one a later hit can use is stored.
+                    cache_headers: dict[str, str] | None = None
+                    if use_cache and success and (parse_error is None):
+                        cache_headers = {
+                            k: v
+                            for k, v in response.headers.items()
+                            if k.lower() in _CACHED_HEADERS
+                        }
+                        if not all(
+                            (
+                                k.isascii() and v.isascii()
+                                for k, v in cache_headers.items()
+                            )
+                        ):
+                            # The cache keeps headers as decoded strings, and a hit is
+                            # rebuilt as a response from them, which encodes header
+                            # strings as ASCII, so this entry could never be served.
+                            # Not stored at all, rather than stored without the header.
+                            cache_headers = None
+                            logger.debug(
+                                "Not caching %s %s: a response header it keeps is not ASCII",
+                                method.upper(),
+                                response.request.url,
+                            )
+                    if cache_headers is not None:
+                        assert self._cache is not None  # narrowed by use_cache
+                        try:
+                            stored = store_unless_cleared(
+                                self._cache,
+                                generation,
+                                cache_key,
+                                response.status_code,
+                                cache_headers,
+                                response.content,
+                            )
+                        except Exception as exc:  # noqa: BLE001 - any ResponseCache
+                            # The response is good, so a store the cache could not make
+                            # is logged, never raised, and the event reports nothing
+                            # stored.
+                            logger.warning(
+                                "Could not store the response to %s %s in the cache: %s",
+                                method.upper(),
+                                response.request.url,
+                                exc,
+                            )
+                        else:
+                            if not stored:
+                                logger.debug(
+                                    "Not caching %s %s: the cache was cleared while the request was in flight",
+                                    method.upper(),
+                                    response.request.url,
+                                )
+                    if (
+                        self._cache is not None
+                        and method.upper() in _WRITE_METHODS
+                        and (200 <= response.status_code < 300)
+                    ):
+                        # Any cached read may now be stale: the written URL, list pages,
+                        # query variants, other representations. So the whole cache
+                        # goes, also under no_cache(), which skips reads and stores but
+                        # must not leave stale entries behind. The write has already
+                        # happened, so a failing clear is logged, never raised.
+                        try:
+                            clear_fenced(self._cache)
+                        except Exception as exc:  # noqa: BLE001 - any ResponseCache
+                            logger.warning(
+                                "Could not clear the response cache after %s %s: %s",
+                                method.upper(),
+                                url,
+                                exc,
+                            )
+                    # Emitted before the error boundary so the event exists even when
+                    # the call raises.
+                    observed = True
                     self._observe(
                         RequestEvent(
                             method=method.upper(),
-                            url=failed_request_url(exc, url),
-                            status_code=None,
+                            url=str(response.request.url),
+                            status_code=response.status_code,
                             source="network",
                             elapsed_ms=elapsed_ms,
                             attempts=attempt + 1,
-                            stored=False,
-                            ratelimit=None,
-                            error=type(failure).__name__,
+                            stored=stored,
+                            ratelimit=ratelimit,
                         )
                     )
-                    raise failure from exc
-                delay = self._retry_delay(attempt)
+                    if parse_error is not None:
+                        raise parse_error
+                    # The retry policy is done deciding: this is the final response,
+                    # so map failures here, before any endpoint parses the body.
+                    raise_for_response(response)
+                    return response if parse is None else parsed
+                failed = response
+                if exhausted_budget(self._budget_key) is not None:
+                    # Refused at the top of the loop, without waiting first.
+                    delay = None
+                    continue
+                delay = self._retry_delay(attempt, retry_after=retry_after)
                 logger.info(
-                    "Retrying %s %s (attempt %d/%d) after connection error (%.0fms), waiting %.1fs",
+                    "Retrying %s %s (attempt %d/%d) after status %d, waiting %.1fs",
                     method,
                     url,
                     attempt + 2,
                     self.max_retries + 1,
-                    elapsed_ms,
+                    response.status_code,
                     delay,
                 )
-                time.sleep(delay)
-                continue
-            elapsed_ms = (time.monotonic() - t0) * 1000
-            ratelimit = self._record_ratelimit(response)
-            logger.debug(
-                "HTTP response: %s %s -> %d (%.0fms)",
-                method,
-                url,
-                response.status_code,
-                elapsed_ms,
-            )
-            retry_after = response.headers.get("Retry-After")
-            retryable = (
-                may_retry_status(method, response.status_code)
-                and attempt < self.max_retries
-            )
-            if retryable:
-                server_wait = parse_retry_after(retry_after)
-                if server_wait is not None and server_wait > MAX_RETRY_AFTER:
-                    logger.info(
-                        "Not retrying %s %s after status %d: Retry-After %.1fs exceeds the %.0fs cap, surfacing the response",
-                        method,
-                        url,
-                        response.status_code,
-                        server_wait,
-                        MAX_RETRY_AFTER,
+            raise AssertionError("unreachable")
+        except BaseException as exc:
+            # A call ended any other way (cancelled, interrupted, or by an
+            # exception the SDK does not handle) after spending attempts from a
+            # request budget still gets its one event, so the attempts of a
+            # budget's events add up to what it charged. Without a budget, or
+            # before the first attempt, it emits none, as before.
+            if attempts and (not observed) and open_budgets(self._budget_key):
+                if in_flight:
+                    last_elapsed_ms = (time.monotonic() - t0) * 1000
+                    if isinstance(exc, httpx2.HTTPStatusError):
+                        # A response hook of an injected client refused the
+                        # response, which still describes the attempt.
+                        last_url = str(exc.request.url)
+                        last_status = exc.response.status_code
+                        last_ratelimit = self._record_ratelimit(exc.response)
+                try:
+                    self._observe(
+                        RequestEvent(
+                            method=method.upper(),
+                            url=last_url,
+                            status_code=last_status,
+                            source="network",
+                            elapsed_ms=last_elapsed_ms,
+                            attempts=attempts,
+                            stored=stored,
+                            ratelimit=last_ratelimit,
+                            error=type(exc).__name__,
+                        )
                     )
-                    retryable = False
-            if not retryable:
-                success = 200 <= response.status_code < 300
-                parse_error: Exception | None = None
-                # Only a 2xx is returned to the caller, so only a 2xx is parsed:
-                # any other status raises below instead.
-                if parse is not None and success:
-                    try:
-                        parsed = parse(response.json())
-                    except Exception as exc:  # noqa: BLE001 - raised after the event
-                        parse_error = exc
-                stored = False
-                # A body that failed to parse would fail on every hit too, so only
-                # one a later hit can use is stored.
-                cache_headers: dict[str, str] | None = None
-                if use_cache and success and (parse_error is None):
-                    cache_headers = {
-                        k: v
-                        for k, v in response.headers.items()
-                        if k.lower() in _CACHED_HEADERS
-                    }
-                    if not all(
-                        (k.isascii() and v.isascii() for k, v in cache_headers.items())
-                    ):
-                        # The cache keeps headers as decoded strings, and a hit is
-                        # rebuilt as a response from them, which encodes header
-                        # strings as ASCII, so this entry could never be served.
-                        # Not stored at all, rather than stored without the header.
-                        cache_headers = None
-                        logger.debug(
-                            "Not caching %s %s: a response header it keeps is not ASCII",
-                            method.upper(),
-                            response.request.url,
-                        )
-                if cache_headers is not None:
-                    assert self._cache is not None  # narrowed by use_cache
-                    try:
-                        stored = store_unless_cleared(
-                            self._cache,
-                            generation,
-                            cache_key,
-                            response.status_code,
-                            cache_headers,
-                            response.content,
-                        )
-                    except Exception as exc:  # noqa: BLE001 - any ResponseCache
-                        # The response is good, so a store the cache could not make
-                        # is logged, never raised, and the event reports nothing
-                        # stored.
-                        logger.warning(
-                            "Could not store the response to %s %s in the cache: %s",
-                            method.upper(),
-                            response.request.url,
-                            exc,
-                        )
-                    else:
-                        if not stored:
-                            logger.debug(
-                                "Not caching %s %s: the cache was cleared while the request was in flight",
-                                method.upper(),
-                                response.request.url,
-                            )
-                if (
-                    self._cache is not None
-                    and method.upper() in _WRITE_METHODS
-                    and (200 <= response.status_code < 300)
-                ):
-                    # Any cached read may now be stale: the written URL, list pages,
-                    # query variants, other representations. So the whole cache
-                    # goes, also under no_cache(), which skips reads and stores but
-                    # must not leave stale entries behind. The write has already
-                    # happened, so a failing clear is logged, never raised.
-                    try:
-                        clear_fenced(self._cache)
-                    except Exception as exc:  # noqa: BLE001 - any ResponseCache
-                        logger.warning(
-                            "Could not clear the response cache after %s %s: %s",
-                            method.upper(),
-                            url,
-                            exc,
-                        )
-                # Emitted before the error boundary so the event exists even when
-                # the call raises.
-                self._observe(
-                    RequestEvent(
-                        method=method.upper(),
-                        url=str(response.request.url),
-                        status_code=response.status_code,
-                        source="network",
-                        elapsed_ms=elapsed_ms,
-                        attempts=attempt + 1,
-                        stored=stored,
-                        ratelimit=ratelimit,
-                    )
-                )
-                if parse_error is not None:
-                    raise parse_error
-                # The retry policy is done deciding: this is the final response,
-                # so map failures here, before any endpoint parses the body.
-                raise_for_response(response)
-                return response if parse is None else parsed
-            delay = self._retry_delay(attempt, retry_after=retry_after)
-            logger.info(
-                "Retrying %s %s (attempt %d/%d) after status %d, waiting %.1fs",
-                method,
-                url,
-                attempt + 2,
-                self.max_retries + 1,
-                response.status_code,
-                delay,
-            )
-            time.sleep(delay)
-        raise AssertionError("unreachable")
+                except BaseException:  # noqa: BLE001 - whatever the callback raises
+                    # The call's own ending wins over a callback failing to
+                    # report it; the failure stays on it as __context__.
+                    raise exc
+            raise
 
     # --- Cache ---
 
@@ -611,6 +731,43 @@ class Discogs(BaseClient):
             yield self
         finally:
             _CACHE_ONLY.reset(token)
+
+    @contextmanager
+    def request_budget(self, limit: int) -> Generator[RequestBudget]:
+        """Allow this client at most *limit* network attempts inside the block.
+
+        Every network attempt costs one, retries and failed connections
+        included, so the block never sends more than *limit*. A cache hit and
+        a request ``cache_only()`` refuses cost nothing, even once the budget is
+        spent. An attempt the budget cannot afford is not sent: the call
+        raises ``RequestBudgetExhaustedError`` instead, without waiting for a
+        retry the budget is already spent for. A call whose last affordable
+        attempt succeeds returns normally, and one whose last attempt fails
+        without a retry due raises that failure as usual.
+
+        The budget counts this client's requests only, and only those made in
+        the current execution context: another thread is not limited unless it
+        runs in a copy of that context, and work submitted to a thread pool
+        runs in the worker's own context. To share
+        the budget with workers, submit ``contextvars.copy_context().run`` with
+        a copy taken inside the block, one copy per call; they then draw from
+        it together and never spend more than *limit*. Scopes nest: an attempt
+        is charged to every enclosing budget of this client and refused when
+        any of them is spent, so an inner budget never lifts an outer limit.
+
+        Args:
+            limit: Network attempts allowed, ``>= 0``.
+
+        Yields:
+            The ``RequestBudget``, whose ``used`` and ``remaining`` follow the
+            attempts as they are charged.
+
+        Raises:
+            ValueError: *limit* is negative.
+            TypeError: *limit* is not an ``int``.
+        """
+        with budget_scope(self._budget_key, limit) as budget:
+            yield budget
 
     def clear_cache(self) -> None:
         """Purge all cached responses. No-op when caching is disabled.
