@@ -16,6 +16,7 @@ Every parameter of `Discogs` and `AsyncDiscogs`, all keyword-only:
 | `max_retries` | `3` | Retries after the first attempt, `>= 0` (`0` disables retries, a negative value raises `ValueError`), so `max_retries=N` allows up to N + 1 attempts: up to 4 by default. Reads retry on 429, 500, 502, 503 and 504, network errors, timeouts and dropped connections, mutations only on pre-send failures; any other failure stops at once, and so does a `Retry-After` above 60s. See [Errors and retries](errors-and-retries.md#rate-limits-and-retries) |
 | `media_type` | `"discogs"` | Format of text fields: `"discogs"` (Discogs markup), `"html"` or `"plaintext"`; sent in the `Accept` header, and cached responses are kept apart per value |
 | `on_request` | `None` | Callback receiving a `RequestEvent` per request |
+| `pace_requests` | `False` | Wait before the next network attempt while the rate limit is spent: after a response reporting `0` remaining or a 429, for its `Retry-After` or 60 seconds, at most 60. See [Pacing](errors-and-retries.md#pacing) |
 | `timeout` | `30.0` | Request timeout in seconds for the HTTP client the SDK creates; an injected `http_client` keeps its own (see [Custom HTTP clients](http-clients.md)) |
 | `token` | `None` | Personal access token |
 | `user_agent` | `discogs-sdk/<version> +https://github.com/jmfontaine/discogs-sdk` | `User-Agent` header; a non-empty value replaces the default entirely |

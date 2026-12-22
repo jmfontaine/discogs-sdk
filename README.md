@@ -37,7 +37,7 @@ Requires Python 3.11+.
 - **Fluent API** — Chain sub-resources naturally: `client.releases.get(id).rating.get()`
 - **Lazy Loading** — No HTTP calls until you actually need the data
 - **Effortless Pagination** — Browse results without managing pages or offsets
-- **Rate Limit Aware** — Bounded retries with `Retry-After` support, scoped request budgets, the live budget on `client.ratelimit`, and a structured event per request
+- **Rate Limit Aware** — Bounded retries with `Retry-After` support, opt-in pacing, scoped request budgets, the live budget on `client.ratelimit`, and a structured event per request
 - **Built-in Caching** — Optional TTL-based caching reduces API calls
 - **Flexible Auth** — Supports personal tokens, consumer key/secret, or full OAuth 1.0a
 - **Type Safe** — Get autocomplete and IDE support
@@ -206,7 +206,7 @@ The full guide lives in [`docs/`](https://github.com/jmfontaine/discogs-sdk/tree
 - [Pagination](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/pagination.md) — what a page costs, stopping early, fetching one page, page attributes
 - [Authentication](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/authentication.md) — personal token, consumer key/secret, OAuth 1.0a, credential precedence
 - [Collection and marketplace](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/collection-and-marketplace.md) — folders, instances, wantlist, listings, orders
-- [Errors and retries](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/errors-and-retries.md) — rate limits, retries, request budgets, settling an ambiguous write, the exception hierarchy
+- [Errors and retries](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/errors-and-retries.md) — rate limits, retries, pacing, request budgets, settling an ambiguous write, the exception hierarchy
 - [Configuration](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/configuration.md) — every client parameter
 - [Caching](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/caching.md) — the response cache, `no_cache()`, `cache_only()`, custom backends
 - [Observability](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/observability.md) — `client.ratelimit` and `on_request` events

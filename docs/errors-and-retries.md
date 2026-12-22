@@ -3,13 +3,13 @@
 ## Rate limits and retries
 
 > [!NOTE]
-> Discogs allows 60 requests/minute, measured as a moving average over the last 60 seconds. The SDK does not pace your
-> requests: it retries a rate-limited **read** a bounded number of times (`max_retries`, default 3), honouring
+> Discogs allows 60 requests/minute, measured as a moving average over the last 60 seconds. By default the SDK does not
+> pace your requests ([Pacing](#pacing) is opt-in): it retries a rate-limited **read** a bounded number of times (`max_retries`, default 3), honouring
 > `Retry-After` (seconds or an HTTP-date) up to 60 seconds. A longer `Retry-After` is not slept through: the error is
 > raised immediately and you decide whether to wait. `RateLimitError.retry_after` carries the raw header value and
 > `retry_after_seconds` the delay it asks for, parsed the way the SDK parses it (decimal seconds or an HTTP-date,
 > measured when the error is raised; `None` when the header is missing or unusable). Sustained traffic above the limit
-> still needs pacing on your side, and you can still receive `RateLimitError` once the retries are exhausted.
+> still needs pacing, yours or the SDK's, and you can still receive `RateLimitError` once the retries are exhausted.
 
 > [!WARNING]
 > Mutations are not replayed. A `POST`, `PUT` or `DELETE` is retried only when the failure proves the request never
@@ -40,6 +40,50 @@ zero-based index of the attempt that just failed. The default three retries ther
 plus up to one second of random jitter.
 
 The `attempts` field of [`RequestEvent`](observability.md) reports how many were sent.
+
+## Pacing
+
+Create the client with `pace_requests=True` to have it wait out a spent rate limit instead of sending into it:
+
+```python
+from discogs_sdk import Discogs
+
+client = Discogs(pace_requests=True)
+print(
+    client.releases.get(352665).title
+)  # waits first if the last response said 0 remaining
+```
+
+- **The waiting rule.** A response whose `X-Discogs-Ratelimit-Remaining` is `0`, or any 429, opens a pacing window,
+  and the client's next network attempt waits until the window ends. A 429 with a usable `Retry-After` opens a window
+  of that length; any other opens one of 60 seconds, the span over which Discogs averages its limit. The latest such
+  response sets the window, a 429 even with retries disabled or no rate-limit headers. A wait already under way checks
+  the window again when it ends, and waits again if a later response extended it; a later, shorter window does not cut
+  it short.
+- **No indefinite waits.** A window always ends: a response other than a 429 without the rate-limit headers, or a
+  stale `client.ratelimit` still reporting `0`, never opens or extends one, and no wait waits for a new response.
+- **Bounded.** No window lasts more than 60 seconds, the same bound the SDK puts on a `Retry-After` it waits for. A
+  429 whose `Retry-After` is above 60 seconds still raises `RateLimitError` at once, without a retry; the next call
+  then waits 60 seconds and sends, and may receive another 429 if Discogs meant the longer wait.
+- **Retries.** Pacing adds no attempt and changes no retry rule: `max_retries`, `Retry-After` handling and the
+  rule never to replay a write stay as they are. A retry waits once, for the longer of its retry delay and the
+  window. OAuth requests are signed after the wait.
+- **What never waits.** A cache hit and a request `cache_only()` refuses never wait. An attempt a
+  [request budget](#request-budgets) would refuse is refused at once, without waiting.
+- **Observability.** The wait is not part of the request: it adds no [request event](observability.md), and
+  `elapsed_ms` measures the network attempt only. A wait is logged at INFO level on the `discogs_sdk` logger.
+- **Interrupting a wait.** `Discogs` waits with `time.sleep()`, so Ctrl+C (`KeyboardInterrupt`) ends it; `AsyncDiscogs`
+  waits with `asyncio.sleep()`, which never blocks the event loop and ends when the task is cancelled, for example by
+  `asyncio.timeout()`. Either way the attempt it was waiting for is not sent. An async lazy proxy fetches in a task of
+  its own, shared by everyone awaiting it ([Concurrency](concurrency.md)): cancelling one awaiter leaves the fetch to
+  the others, and once the last is cancelled the fetch stops at its pacing wait, the one under way or the next, a paced
+  retry included, without sending. It is not charged to a request budget for the attempt it never sent, and the
+  proxy can be awaited again, which starts a fresh fetch. Attempts already sent stand, and a wait with no pacing in it
+  (an ordinary retry delay) still runs to its end, as below.
+- **Sharing.** The window belongs to the client: every thread or task using it waits for the same window, so share one
+  client to coordinate them. Separate clients, other processes and other programs using the same credentials do
+  not see each other's windows, and their requests count against the same Discogs allowance, so they can still
+  receive a 429.
 
 ## Request budgets
 

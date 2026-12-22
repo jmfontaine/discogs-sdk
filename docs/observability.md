@@ -49,7 +49,8 @@ the event loop.
 | `ratelimit` | `RateLimit` from the final response; always `None` without a live response |
 | `error` | Class name of the exception the call raises when `status_code` does not account for it (`"DiscogsConnectionError"`, `"CacheMissError"`, `"RequestBudgetExhaustedError"`, or the exception that ended a call inside a request budget the SDK does not handle, such as `"CancelledError"`); `None` otherwise, an error status included |
 
-A minimal pacing loop:
+A minimal pacing loop, for a client created without `pace_requests=True`, which paces itself (see
+[Pacing](errors-and-retries.md#pacing)):
 
 ```python
 import time

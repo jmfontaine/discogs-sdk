@@ -7,6 +7,8 @@ if True:  # ASYNC
     import asyncio
     import contextvars
     import functools
+
+    from discogs_sdk._base_client import begin_pacing_wait, end_pacing_wait
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -115,6 +117,7 @@ class AsyncDiscogs(BaseClient):
         user_agent: str | None = None,
         media_type: MediaType = "discogs",
         on_request: Callable[[RequestEvent], None] | None = None,
+        pace_requests: bool = False,
     ) -> None:
         """Create an async Discogs client.
 
@@ -176,15 +179,22 @@ class AsyncDiscogs(BaseClient):
                 ``"html"`` returns HTML, ``"plaintext"`` returns plain text.
             on_request: Called once per request with a ``RequestEvent``: after a
                 cache hit, after the final network response, after the final
-                transport failure, or when ``cache_only()`` refuses the request,
-                always before any error is raised. Invoked synchronously in the
-                thread or task that made
-                the request, so keep it cheap and never block in it. Concurrent
-                requests report in completion order, and from several threads
-                the callback can run in several of them at once. Exceptions it
-                raises propagate unchanged, except while it reports a call inside
-                a request budget ended by a cancellation, an interrupt or another
-                exception the SDK does not handle: that one propagates instead.
+                transport failure, when ``cache_only()`` refuses the request, or
+                when a request budget refuses an attempt, always before any
+                error is raised. Invoked synchronously in the thread or task that
+                made the request, so keep it cheap and never block in it.
+                Concurrent requests report in completion order, and from several
+                threads the callback can run in several of them at once.
+                Exceptions it raises propagate unchanged, except while it reports
+                a call inside a request budget ended by a cancellation, an
+                interrupt or another exception the SDK does not handle: that one
+                propagates instead.
+            pace_requests: Wait before the next network attempt while the rate
+                limit is spent. A response reporting no remaining allowance
+                opens a 60-second window, and a 429 one for its usable
+                ``Retry-After`` (capped at 60 seconds) or 60 seconds without one;
+                the next attempt waits until the window ends. Cache hits never
+                wait, and pacing adds no attempt or retry. Off by default.
         """
         super().__init__(
             token=token,
@@ -198,6 +208,7 @@ class AsyncDiscogs(BaseClient):
             user_agent=user_agent,
             media_type=media_type,
             on_request=on_request,
+            pace_requests=pace_requests,
         )
         if http_client is not None:
             # An injected client owns its transport and lifecycle. SDK headers are
@@ -233,6 +244,7 @@ class AsyncDiscogs(BaseClient):
         files: dict[str, Any] | None = None,
         cacheable: bool = True,
         parse: None = None,
+        shared_fetch: bool = False,
     ) -> httpx2.Response: ...
 
     @overload
@@ -246,6 +258,7 @@ class AsyncDiscogs(BaseClient):
         files: dict[str, Any] | None = None,
         cacheable: bool = True,
         parse: Callable[[Any], _T],
+        shared_fetch: bool = False,
     ) -> _T: ...
 
     async def _send(
@@ -258,6 +271,7 @@ class AsyncDiscogs(BaseClient):
         files: dict[str, Any] | None = None,
         cacheable: bool = True,
         parse: Callable[[Any], Any] | None = None,
+        shared_fetch: bool = False,
     ) -> Any:
         """Send a request through the cache and the retry policy.
 
@@ -278,6 +292,12 @@ class AsyncDiscogs(BaseClient):
         for a resource that changes while a cached copy would still be fresh (a
         job status). Inside ``cache_only()`` such a request raises
         ``CacheMissError``, since there is nothing it may be served from.
+
+        *shared_fetch* marks the request a lazy proxy sends for everyone awaiting
+        it, which stops at a pacing wait once every one of them has been
+        cancelled. Only that request, not one sent from inside it (by a response
+        hook of an injected client, say), is stopped. Unused by the sync client,
+        whose proxies are not awaited.
         """
         build_kwargs: dict[str, Any] = {}
         if json is not None:
@@ -435,11 +455,32 @@ class AsyncDiscogs(BaseClient):
         t0 = 0.0
         try:
             for attempt in range(self.max_retries + 1):
-                if delay is not None:
+                # One wait covers both the retry delay and the pacing window. The
+                # window is checked again after each wait, since a response to
+                # another call may have extended it meanwhile; the retry delay is
+                # waited once.
+                while (paced := self._pacing_wait()) or delay is not None:
+                    if exhausted_budget(self._budget_key) is not None:
+                        break  # Refused below: no wait for an attempt never sent.
+                    wait = max(delay or 0.0, paced)
+                    if paced > (delay or 0.0):
+                        logger.info(
+                            "Pacing %s %s: the rate limit is spent, waiting %.1fs",
+                            method,
+                            url,
+                            wait,
+                        )
                     if True:  # ASYNC
-                        await asyncio.sleep(delay)
+                        # A lazy proxy's fetch nobody awaits any more stops at a
+                        # pacing wait rather than send when it ends.
+                        pacing = begin_pacing_wait() if paced and shared_fetch else None
+                        try:
+                            await asyncio.sleep(wait)
+                        finally:
+                            end_pacing_wait(pacing)
                     else:
-                        time.sleep(delay)
+                        time.sleep(wait)
+                    delay = None
                 if self._uses_oauth:
                     # A nonce is single-use and the timestamp ages with every retry
                     # delay, so each attempt is signed afresh just before it is sent.
@@ -534,6 +575,7 @@ class AsyncDiscogs(BaseClient):
                 in_flight = False
                 elapsed_ms = (time.monotonic() - t0) * 1000
                 ratelimit = self._record_ratelimit(response)
+                self._note_allowance(response)
                 last_url = str(response.request.url)
                 last_status = response.status_code
                 last_elapsed_ms = elapsed_ms
