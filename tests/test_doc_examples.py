@@ -470,9 +470,6 @@ DOC_ROUTES: dict[str, DocRoutes] = {
             "GET /releases/352665/rating",
             "GET /artists/3857/releases",
             "GET /masters/3719/versions",
-            # Async usage
-            RELEASE_GET,
-            SEARCH_GET,
         ),
     ),
     "docs/models.md": DocRoutes(
