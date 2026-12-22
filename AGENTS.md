@@ -252,8 +252,8 @@ Embedded objects like `SubLabel`, `ArtistCredit`, and `LabelCredit` stay minimal
   `v<project.version>` for a release version and to `main` for a development one; `just qa` and the CI
   quality job check them (the `skill-refs-check` hook). The generator rewrites only bare inline links
   (`[text](target)`), so copied pages use no other link form. A new reference goes in `PAGES` and gets a line in
-  `SKILL.md`; the release checks (`scripts/check_distributions.py`, `scripts/check_installed_package.py`) build their
-  file lists from `PAGES`
+  `SKILL.md`; the release checks (`scripts/check_distributions.py`, `scripts/check_installed_package.py`) add
+  their own path prefixes to `SKILL_FILES`, which `generate_skill_refs.py` derives from `PAGES`
 
 ## Discogs API Documentation
 
