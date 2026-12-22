@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from unittest.mock import AsyncMock, patch
 
 import httpx2
@@ -177,6 +178,42 @@ class TestWindow:
         await client.releases.get(352665)
 
         assert clock.sleeps == [waited]
+        assert route.call_count == 2
+
+    @pytest.mark.parametrize("budgeted", [False, True])
+    @pytest.mark.parametrize(
+        ("status", "headers", "waits"),
+        [
+            (429, {}, [60.0]),
+            (429, {"Retry-After": "7"}, [7.0]),
+            (503, SPENT, [60.0]),
+            (404, LEFT, []),
+        ],
+    )
+    async def test_hook_error_still_updates_quota(
+        self, respx_mock, clock, budgeted, status, headers, waits
+    ):
+        async def check(response: httpx2.Response) -> None:
+            response.raise_for_status()
+
+        route = respx_mock.get("/releases/352665").mock(
+            side_effect=[respx.MockResponse(status, headers=headers), _ok()]
+        )
+        async with httpx2.AsyncClient(event_hooks={"response": [check]}) as http:
+            client = AsyncDiscogs(token="test", http_client=http, pace_requests=True)
+            async with client.request_budget(1) if budgeted else nullcontext():
+                with pytest.raises(httpx2.HTTPStatusError) as error:
+                    await client.releases.get(352665)
+            assert error.value.response.status_code == status
+            assert clock.sleeps == []
+            if "X-Discogs-Ratelimit-Remaining" in headers:
+                assert client.ratelimit is not None
+                assert client.ratelimit.remaining == int(
+                    headers["X-Discogs-Ratelimit-Remaining"]
+                )
+            await client.releases.get(352665)
+
+        assert clock.sleeps == waits
         assert route.call_count == 2
 
 

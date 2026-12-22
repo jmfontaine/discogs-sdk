@@ -780,9 +780,10 @@ class BaseClient:
     def _record_ratelimit(self, response: httpx2.Response) -> RateLimit | None:
         """Parse *response*'s rate limit and, when it has one, make it the latest.
 
-        Called once per network response, as it arrives, so a response that is
-        then retried still updates ``ratelimit``.
+        Record the pacing window even when the full snapshot is unavailable,
+        including on a response rejected by an injected client's hook.
         """
+        self._note_allowance(response)
         ratelimit = RateLimit.from_headers(response.headers)
         if ratelimit is not None:
             self._ratelimit = ratelimit

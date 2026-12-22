@@ -21,6 +21,11 @@ The SDK sees each attempt as one request. If your client's transport retries fai
 (`httpx2.HTTPTransport(retries=...)`), or its own authentication answers a challenge with a second request, those
 extra requests happen inside one attempt: request events, `max_retries` and request budgets count it once.
 
+If a response hook calls `raise_for_status()`, the SDK propagates `httpx2.HTTPStatusError` without retrying.
+The response still updates `client.ratelimit` when all three headers are present. With
+[automatic pacing](errors-and-retries.md#pacing) enabled, a 429 or a response reporting zero remaining still makes
+the next network attempt wait, with or without a request budget.
+
 Your client's default query parameters (`params=`) are added to every request. A parameter of the same name that the
 SDK sends, or that a pagination `next` link carries, wins over the default, so each later page keeps its own page
 number and filters.
