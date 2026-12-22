@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib.metadata
 import json
@@ -9,6 +10,7 @@ import os
 import random
 import time
 import urllib.parse
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -70,6 +72,74 @@ MAX_RETRY_AFTER = 60.0
 PACING_WINDOW = 60.0
 # The clock pacing windows are measured on; unaffected by system clock changes.
 _clock = time.monotonic
+
+# An async lazy proxy's shared fetch whose every awaiter was cancelled stops at a
+# pacing wait instead of sending once the window ends; nothing else about it
+# changes. The proxy counts each fetch's awaiters, a fetch left by its last one
+# through cancellation is abandoned (until a new awaiter joins it), and _send()
+# marks the task while it waits for a window.
+_FETCH_WAITERS: weakref.WeakKeyDictionary[asyncio.Task[Any], int] = (
+    weakref.WeakKeyDictionary()
+)
+_ABANDONED_FETCHES: weakref.WeakSet[asyncio.Task[Any]] = weakref.WeakSet()
+_PACING_TASKS: weakref.WeakSet[asyncio.Task[Any]] = weakref.WeakSet()
+# Abandoned fetches cancelled at their pacing wait, so not to be joined again.
+_STOPPING_FETCHES: weakref.WeakSet[asyncio.Task[Any]] = weakref.WeakSet()
+
+
+def join_fetch(task: asyncio.Task[Any]) -> None:
+    """Count one more awaiter of *task*, which is then no longer abandoned."""
+    _FETCH_WAITERS[task] = _FETCH_WAITERS.get(task, 0) + 1
+    _ABANDONED_FETCHES.discard(task)
+
+
+def leave_fetch(task: asyncio.Task[Any], *, cancelled: bool) -> None:
+    """Count one awaiter of *task* less; a *cancelled* last one abandons it.
+
+    An abandoned fetch in a pacing wait is cancelled now, and one that reaches a
+    pacing wait later stops there (``begin_pacing_wait()``).
+    """
+    left = _FETCH_WAITERS[task] - 1
+    if left:
+        _FETCH_WAITERS[task] = left
+        return
+    del _FETCH_WAITERS[task]
+    if cancelled and not task.done():
+        _ABANDONED_FETCHES.add(task)
+        if task in _PACING_TASKS:
+            _STOPPING_FETCHES.add(task)
+            task.cancel()
+
+
+def fetch_stopping(task: asyncio.Task[Any]) -> bool:
+    """Whether *task* was abandoned and cancelled at its pacing wait."""
+    return task in _STOPPING_FETCHES
+
+
+def begin_pacing_wait() -> asyncio.Task[Any] | None:
+    """Mark the current task as waiting for a pacing window, and return it.
+
+    Raises ``CancelledError`` at once for an abandoned fetch, which then sends
+    nothing more.
+    """
+    task = asyncio.current_task()
+    if task is None:  # pragma: no cover - _send() always runs in a task
+        return None
+    if task in _ABANDONED_FETCHES:
+        # Stopping from here on: anything awaiting the proxy meanwhile (an
+        # on_request callback reporting this very stop, say) starts afresh.
+        _STOPPING_FETCHES.add(task)
+        raise asyncio.CancelledError
+    _PACING_TASKS.add(task)
+    return task
+
+
+def end_pacing_wait(task: asyncio.Task[Any] | None) -> None:
+    """Undo ``begin_pacing_wait()`` for *task*."""
+    if task is not None:
+        _PACING_TASKS.discard(task)
+
+
 # Longest message an API error carries in ``args[0]`` and so in ``str(exc)``, which
 # logs and tracebacks print whole. ``response_body`` keeps the full payload.
 MAX_ERROR_MESSAGE_LENGTH = 500

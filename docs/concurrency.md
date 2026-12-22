@@ -38,8 +38,9 @@ Enter the scope before the first await, or call `get()` again inside it for a pr
 task leaves the request and the other tasks alone.
 
 Cancelling every waiting task, for example with `asyncio.timeout()`, does not cancel the request either. It runs to the
-end, its retries and the waits between them included (a [pacing](errors-and-retries.md#pacing) wait too), so a lookup that timed out can still send up to
-`max_retries + 1` requests. A model it fetches stays on the proxy, and the next await returns it without a request. To
+end, its retries and the waits between them included, so a lookup that timed out can still send up to
+`max_retries + 1` requests. A [pacing](errors-and-retries.md#pacing) wait is the exception: a fetch nobody awaits any
+more stops there, under way or next, without sending. A model it fetches stays on the proxy, and the next await returns it without a request. To
 limit what an abandoned lookup costs, create the client with a lower `max_retries`: with `AsyncDiscogs(max_retries=0)`
 each lookup sends one request at most. See [Errors and retries](errors-and-retries.md#rate-limits-and-retries).
 

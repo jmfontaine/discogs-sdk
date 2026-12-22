@@ -82,6 +82,7 @@ class LazyResource(Generic[_M]):
             params=params,
             cacheable=cacheable,
             parse=model_cls.model_validate,
+            shared_fetch=True,
         )
         object.__setattr__(self, "_resolved", resolved)
         return resolved

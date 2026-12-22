@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, patch
 
+import httpx2
 import pytest
 import respx
 
@@ -18,6 +19,7 @@ from discogs_sdk import (
 )
 from tests.conftest import make_identity, make_release
 
+URL = "https://api.discogs.com/releases/352665"
 SPENT = {
     "X-Discogs-Ratelimit": "60",
     "X-Discogs-Ratelimit-Used": "60",
@@ -307,4 +309,259 @@ class TestInterrupt:
             with pytest.raises(asyncio.CancelledError):
                 await task
 
+        assert route.call_count == 1
+
+    async def test_an_interrupted_first_wait_under_a_budget_costs_nothing(
+        self, client, respx_mock, clock, events
+    ):
+        route = respx_mock.get("/releases/352665").mock(side_effect=[_ok(SPENT)])
+        await client.releases.get(352665)
+
+        with patch("asyncio.sleep", new=AsyncMock(side_effect=asyncio.CancelledError)):
+            async with client.request_budget(5) as budget:
+                with pytest.raises(asyncio.CancelledError):
+                    await client._send("GET", URL)
+
+        assert budget.used == 0
+        assert route.call_count == 1
+        assert len(events) == 1
+
+
+class _Gate:
+    """A sleep that blocks until released, then advances the clock."""
+
+    def __init__(self, clock: _Clock) -> None:
+        self.clock = clock
+        self.sleeping = asyncio.Event()
+        self.release = asyncio.Event()
+        self.task: asyncio.Task | None = None
+
+    async def sleep(self, seconds: float) -> None:
+        self.task = asyncio.current_task()
+        self.sleeping.set()
+        await self.release.wait()
+        self.clock.now += seconds
+
+
+async def _time_out(proxy) -> None:
+    """Await *proxy* until the gate holds it, then give up like a timeout."""
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.05):
+            await proxy
+
+
+class TestAbandonedLookups:
+    async def test_a_timed_out_lookup_sends_nothing_after_its_budget_closes(
+        self, client, respx_mock, clock, events
+    ):
+        route = respx_mock.get("/releases/352665").mock(side_effect=[_ok(SPENT)])
+        await client.releases.get(352665)
+        gate = _Gate(clock)
+
+        with patch("asyncio.sleep", new=AsyncMock(side_effect=gate.sleep)):
+            async with client.request_budget(5) as budget:
+                await _time_out(client.releases.get(352665))
+            gate.release.set()
+            assert gate.task is not None
+            await asyncio.wait((gate.task,))
+
+        assert gate.task.cancelled()
+        assert budget.used == 0
+        assert route.call_count == 1
+        assert len(events) == 1
+
+    async def test_a_paced_retry_of_an_abandoned_lookup_is_not_sent(
+        self, respx_mock, clock, events
+    ):
+        client = AsyncDiscogs(
+            token="test-token",
+            max_retries=1,
+            pace_requests=True,
+            on_request=events.append,
+        )
+        route = respx_mock.get("/releases/352665").mock(
+            side_effect=[
+                respx.MockResponse(429, json={}, headers={"Retry-After": "30"})
+            ]
+        )
+        gate = _Gate(clock)
+
+        with patch("asyncio.sleep", new=AsyncMock(side_effect=gate.sleep)):
+            async with client.request_budget(5) as budget:
+                await _time_out(client.releases.get(352665))
+            gate.release.set()
+            assert gate.task is not None
+            await asyncio.wait((gate.task,))
+
+        assert route.call_count == 1
+        assert budget.used == 1
+        assert [(e.status_code, e.attempts, e.error) for e in events] == [
+            (429, 1, "CancelledError")
+        ]
+
+    async def test_another_waiter_keeps_a_paced_lookup_alive(
+        self, client, respx_mock, clock
+    ):
+        route = respx_mock.get("/releases/352665").mock(side_effect=[_ok(SPENT), _ok()])
+        await client.releases.get(352665)
+        gate = _Gate(clock)
+        proxy = client.releases.get(352665)
+
+        async def resolve():
+            return await proxy
+
+        with patch("asyncio.sleep", new=AsyncMock(side_effect=gate.sleep)):
+            leaving = asyncio.create_task(resolve())
+            staying = asyncio.create_task(resolve())
+            await asyncio.wait_for(gate.sleeping.wait(), timeout=5)
+            leaving.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await leaving
+            gate.release.set()
+            release = await asyncio.wait_for(staying, timeout=5)
+
+        assert release.title == make_release()["title"]
+        assert route.call_count == 2
+
+    async def test_an_abandoned_lookup_can_be_awaited_again(
+        self, client, respx_mock, clock
+    ):
+        route = respx_mock.get("/releases/352665").mock(side_effect=[_ok(SPENT), _ok()])
+        await client.releases.get(352665)
+        gate = _Gate(clock)
+        proxy = client.releases.get(352665)
+
+        with patch("asyncio.sleep", new=AsyncMock(side_effect=gate.sleep)):
+            await _time_out(proxy)
+            stopped = gate.task
+            assert stopped is not None
+            gate.release.set()
+            # At once, while the stopped fetch has not yet ended: a fresh one.
+            release = await proxy
+            await asyncio.wait((stopped,))
+
+        assert stopped.cancelled()
+        assert release.title == make_release()["title"]
+        assert route.call_count == 2
+
+    async def test_a_send_nested_in_a_lookup_does_not_make_it_stoppable(
+        self, respx_mock, clock
+    ):
+        paced = AsyncDiscogs(token="test-token", max_retries=0, pace_requests=True)
+        respx_mock.get("/oauth/identity").mock(
+            side_effect=[
+                respx.MockResponse(200, json=make_identity(), headers=SPENT),
+                respx.MockResponse(200, json=make_identity()),
+            ]
+        )
+        await paced.user.identity()  # opens the paced client's window
+        gate = _Gate(clock)
+
+        async def hook(response):
+            await paced.user.identity()  # waits at the gate, in the lookup's task
+
+        client = AsyncDiscogs(
+            token="test-token",
+            max_retries=0,
+            http_client=httpx2.AsyncClient(event_hooks={"response": [hook]}),
+        )
+        route = respx_mock.get("/releases/352665").mock(side_effect=[_ok()])
+        proxy = client.releases.get(352665)
+
+        with patch("asyncio.sleep", new=AsyncMock(side_effect=gate.sleep)):
+            await _time_out(proxy)
+            lookup = gate.task
+            assert lookup is not None
+            gate.release.set()
+            await asyncio.wait((lookup,))
+
+        assert not lookup.cancelled()
+        assert route.call_count == 1
+        assert (await proxy).title == make_release()["title"]
+
+    async def test_an_abandoned_lookup_still_sends_a_retry_without_pacing(
+        self, respx_mock, clock
+    ):
+        client = AsyncDiscogs(token="test-token", max_retries=1, pace_requests=True)
+        route = respx_mock.get("/releases/352665").mock(
+            side_effect=[respx.MockResponse(503, json={}), _ok()]
+        )
+        gate = _Gate(clock)
+        proxy = client.releases.get(352665)
+
+        with patch("asyncio.sleep", new=AsyncMock(side_effect=gate.sleep)):
+            await _time_out(proxy)
+            gate.release.set()
+            assert gate.task is not None
+            await asyncio.wait((gate.task,))
+
+        assert not gate.task.cancelled()
+        assert route.call_count == 2
+        # The fetch finished, so the proxy holds the model.
+        assert (await proxy).title == make_release()["title"]
+        assert route.call_count == 2
+
+    async def test_a_lookup_abandoned_mid_send_skips_its_paced_retry(
+        self, respx_mock, clock, events
+    ):
+        client = AsyncDiscogs(
+            token="test-token",
+            max_retries=1,
+            pace_requests=True,
+            on_request=events.append,
+        )
+        release = asyncio.Event()
+        fetches: list[asyncio.Task] = []
+
+        async def answer(request):
+            fetch = asyncio.current_task()
+            assert fetch is not None
+            fetches.append(fetch)
+            await release.wait()
+            return respx.MockResponse(429, json={}, headers={"Retry-After": "30"})
+
+        route = respx_mock.get("/releases/352665").mock(side_effect=answer)
+        async with client.request_budget(5) as budget:
+            await _time_out(client.releases.get(352665))
+            release.set()
+            await asyncio.wait(fetches)
+
+        assert route.call_count == 1
+        assert budget.used == 1
+        assert [(e.status_code, e.attempts, e.error) for e in events] == [
+            (429, 1, "CancelledError")
+        ]
+
+    async def test_a_waiter_of_an_earlier_fetch_keeps_no_later_one_alive(
+        self, respx_mock, clock, events
+    ):
+        client = AsyncDiscogs(
+            token="test-token",
+            max_retries=0,
+            pace_requests=True,
+            on_request=events.append,
+        )
+        route = respx_mock.get("/releases/352665").mock(
+            side_effect=[
+                respx.MockResponse(429, json={}, headers={"Retry-After": "30"})
+            ]
+        )
+        proxy = client.releases.get(352665)
+        # An awaiter of the first fetch that has not resumed since it ended.
+        stale = proxy.__await__()
+        stale.send(None)
+        first = object.__getattribute__(proxy, "_inflight")
+        await asyncio.wait((first,))  # its 429 opens a 30-second window
+        gate = _Gate(clock)
+
+        with patch("asyncio.sleep", new=AsyncMock(side_effect=gate.sleep)):
+            async with client.request_budget(5) as budget:
+                await _time_out(proxy)  # a second fetch, waiting for the window
+            gate.release.set()
+            assert gate.task is not None
+            await asyncio.wait((gate.task,))
+        stale.close()
+
+        assert gate.task.cancelled()
+        assert budget.used == 0
         assert route.call_count == 1

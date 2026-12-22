@@ -17,6 +17,7 @@ from discogs_sdk import (
 )
 from tests.conftest import make_identity, make_release
 
+URL = "https://api.discogs.com/releases/352665"
 SPENT = {
     "X-Discogs-Ratelimit": "60",
     "X-Discogs-Ratelimit-Used": "60",
@@ -296,3 +297,20 @@ class TestInterrupt:
             client.user.identity()
 
         assert route.call_count == 1
+
+    def test_an_interrupted_first_wait_under_a_budget_costs_nothing(
+        self, client, respx_mock, clock, events
+    ):
+        route = respx_mock.get("/releases/352665").mock(side_effect=[_ok(SPENT)])
+        _ = client.releases.get(352665).title
+
+        with (
+            patch("time.sleep", side_effect=KeyboardInterrupt),
+            client.request_budget(5) as budget,
+            pytest.raises(KeyboardInterrupt),
+        ):
+            client._send("GET", URL)
+
+        assert budget.used == 0
+        assert route.call_count == 1
+        assert len(events) == 1

@@ -76,10 +76,12 @@ print(
   `elapsed_ms` measures the network attempt only. A wait is logged at INFO level on the `discogs_sdk` logger.
 - **Interrupting a wait.** `Discogs` waits with `time.sleep()`, so Ctrl+C (`KeyboardInterrupt`) ends it; `AsyncDiscogs`
   waits with `asyncio.sleep()`, which never blocks the event loop and ends when the task is cancelled, for example by
-  `asyncio.timeout()`. Either way the attempt it was waiting for is not sent. One exception: an async lazy proxy
-  fetches in a task of its own, shared by everyone awaiting it, and cancelling an awaiter does not cancel that fetch
-  ([Concurrency](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/concurrency.md)), so its wait goes on and the request is sent when the window
-  ends.
+  `asyncio.timeout()`. Either way the attempt it was waiting for is not sent. An async lazy proxy fetches in a task of
+  its own, shared by everyone awaiting it ([Concurrency](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/concurrency.md)): cancelling one awaiter leaves the fetch to
+  the others, and once the last is cancelled the fetch stops at its pacing wait, the one under way or the next, a paced
+  retry included, without sending. It is not charged to a request budget for the attempt it never sent, and the
+  proxy can be awaited again, which starts a fresh fetch. Attempts already sent stand, and a wait with no pacing in it
+  (an ordinary retry delay) still runs to its end, as below.
 - **Sharing.** The window belongs to the client: every thread or task using it waits for the same window, so share one
   client to coordinate them. Separate clients, other processes and other programs using the same credentials do
   not see each other's windows, and their requests count against the same Discogs allowance, so they can still

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 if True:  # ASYNC
     import asyncio
+
+    from discogs_sdk._base_client import fetch_stopping, join_fetch, leave_fetch
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from pydantic import BaseModel
@@ -80,12 +82,25 @@ class AsyncLazyResource(Generic[_M]):
             # awaiter's context, so its no_cache()/cache_only() scope applies to
             # every awaiter it serves. A finished task is never reused, so a failure
             # is not cached even before its done callback has cleared the slot.
+            #
+            # Once its last waiter is cancelled, a fetch nobody awaits stops at a
+            # pacing wait, under way or next, instead of sending when the window
+            # ends; work already sent and any other wait go on as before. A fetch
+            # being stopped is not joined: a new awaiter starts a fresh one.
             inflight = object.__getattribute__(self, "_inflight")
-            if inflight is None or inflight.done():
+            if inflight is None or inflight.done() or fetch_stopping(inflight):
                 inflight = asyncio.create_task(self._fetch())
                 object.__setattr__(self, "_inflight", inflight)
                 inflight.add_done_callback(self._fetch_done)
-            await asyncio.wait((inflight,))
+            join_fetch(inflight)
+            cancelled = False
+            try:
+                await asyncio.wait((inflight,))
+            except asyncio.CancelledError:
+                cancelled = True
+                raise
+            finally:
+                leave_fetch(inflight, cancelled=cancelled)
             return inflight.result()
         else:
             return self._fetch()
@@ -105,6 +120,7 @@ class AsyncLazyResource(Generic[_M]):
             params=params,
             cacheable=cacheable,
             parse=model_cls.model_validate,
+            shared_fetch=True,
         )
         object.__setattr__(self, "_resolved", resolved)
         return resolved

@@ -107,6 +107,22 @@ ALLOWED: list[tuple[str, str, str, str, tuple[str, ...]]] = [
         ("test_price_suggestions_subscript_after_await",),
     ),
     (
+        CONCURRENT_AWAITS,
+        "async",
+        "test_pacing.py",
+        "TestAbandonedLookups",
+        (
+            "test_a_timed_out_lookup_sends_nothing_after_its_budget_closes",
+            "test_a_paced_retry_of_an_abandoned_lookup_is_not_sent",
+            "test_another_waiter_keeps_a_paced_lookup_alive",
+            "test_an_abandoned_lookup_can_be_awaited_again",
+            "test_a_send_nested_in_a_lookup_does_not_make_it_stoppable",
+            "test_an_abandoned_lookup_still_sends_a_retry_without_pacing",
+            "test_a_lookup_abandoned_mid_send_skips_its_paced_retry",
+            "test_a_waiter_of_an_earlier_fetch_keeps_no_later_one_alive",
+        ),
+    ),
+    (
         CANCELLED_STORE,
         "async",
         "test_request_budget.py",

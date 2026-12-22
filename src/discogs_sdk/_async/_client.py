@@ -7,6 +7,8 @@ if True:  # ASYNC
     import asyncio
     import contextvars
     import functools
+
+    from discogs_sdk._base_client import begin_pacing_wait, end_pacing_wait
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -242,6 +244,7 @@ class AsyncDiscogs(BaseClient):
         files: dict[str, Any] | None = None,
         cacheable: bool = True,
         parse: None = None,
+        shared_fetch: bool = False,
     ) -> httpx2.Response: ...
 
     @overload
@@ -255,6 +258,7 @@ class AsyncDiscogs(BaseClient):
         files: dict[str, Any] | None = None,
         cacheable: bool = True,
         parse: Callable[[Any], _T],
+        shared_fetch: bool = False,
     ) -> _T: ...
 
     async def _send(
@@ -267,6 +271,7 @@ class AsyncDiscogs(BaseClient):
         files: dict[str, Any] | None = None,
         cacheable: bool = True,
         parse: Callable[[Any], Any] | None = None,
+        shared_fetch: bool = False,
     ) -> Any:
         """Send a request through the cache and the retry policy.
 
@@ -287,6 +292,12 @@ class AsyncDiscogs(BaseClient):
         for a resource that changes while a cached copy would still be fresh (a
         job status). Inside ``cache_only()`` such a request raises
         ``CacheMissError``, since there is nothing it may be served from.
+
+        *shared_fetch* marks the request a lazy proxy sends for everyone awaiting
+        it, which stops at a pacing wait once every one of them has been
+        cancelled. Only that request, not one sent from inside it (by a response
+        hook of an injected client, say), is stopped. Unused by the sync client,
+        whose proxies are not awaited.
         """
         build_kwargs: dict[str, Any] = {}
         if json is not None:
@@ -460,7 +471,13 @@ class AsyncDiscogs(BaseClient):
                             wait,
                         )
                     if True:  # ASYNC
-                        await asyncio.sleep(wait)
+                        # A lazy proxy's fetch nobody awaits any more stops at a
+                        # pacing wait rather than send when it ends.
+                        pacing = begin_pacing_wait() if paced and shared_fetch else None
+                        try:
+                            await asyncio.sleep(wait)
+                        finally:
+                            end_pacing_wait(pacing)
                     else:
                         time.sleep(wait)
                     delay = None
