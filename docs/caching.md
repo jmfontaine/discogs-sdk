@@ -40,10 +40,9 @@ to it, count as sharing a cache. Processes sharing one SQLite file do not see ea
 one process can still store what it fetched before another process cleared the file.
 
 A write that fails ambiguously (a timeout, a dropped connection, a 5xx) leaves the cache alone too, and it may still
-have taken effect. To settle it, poll for a bounded time with a new proxy or a new `.list()` iterator inside
-`client.no_cache()`, so neither an earlier cache entry nor a resolved proxy answers for Discogs. One read that misses
-the change does not prove a create failed; if polling cannot establish the outcome, report it as unknown rather than
-resubmitting. [Settling an ambiguous write](errors-and-retries.md#settling-an-ambiguous-write) has an example.
+have taken effect, so never resubmit it blindly.
+[Settling an ambiguous write](errors-and-retries.md#settling-an-ambiguous-write) explains how to poll for the outcome
+with fresh reads, and what to do when it stays unknown.
 
 A cache built from `cache=True` belongs to the client, and `client.close()` closes it. A `ResponseCache` instance you
 pass in stays yours, like an injected `http_client`: `client.close()` never closes it, so one cache can outlive any of
