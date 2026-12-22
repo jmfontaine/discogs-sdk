@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 import pytest
-import respx
 
 from discogs_sdk import Discogs
 from discogs_sdk.models.artist import Artist
@@ -32,9 +31,7 @@ class TestUsersGet:
         assert respx_mock.calls.call_count == 0
 
     def test_get_resolves_to_user(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor").mock(
-            return_value=respx.MockResponse(200, json=make_user())
-        )
+        respx_mock.get("/users/trent_reznor").respond(200, json=make_user())
         lazy = client.users.get("trent_reznor")
         assert lazy.username == "trent_reznor"
 
@@ -54,25 +51,19 @@ class TestUserSubResources:
 
 class TestUserUpdate:
     def test_update_with_fields(self, client, respx_mock):
-        respx_mock.post("/users/trent_reznor").mock(
-            return_value=respx.MockResponse(200, json=make_user())
-        )
+        respx_mock.post("/users/trent_reznor").respond(200, json=make_user())
         lazy = client.users.get("trent_reznor")
         result = lazy.update(name="New Name", location="NYC")
         assert isinstance(result, User)
 
     def test_omitted_fields_are_not_sent(self, client, respx_mock):
-        respx_mock.post("/users/trent_reznor").mock(
-            return_value=respx.MockResponse(200, json=make_user())
-        )
+        respx_mock.post("/users/trent_reznor").respond(200, json=make_user())
         client.users.get("trent_reznor").update(name="X")
         payload = json.loads(respx_mock.calls[0].request.content)
         assert payload == {"name": "X"}
 
     def test_every_documented_field_is_sent(self, client, respx_mock):
-        respx_mock.post("/users/trent_reznor").mock(
-            return_value=respx.MockResponse(200, json=make_user())
-        )
+        respx_mock.post("/users/trent_reznor").respond(200, json=make_user())
         client.users.get("trent_reznor").update(
             name="Trent Reznor",
             home_page="https://www.nin.com",
@@ -90,9 +81,7 @@ class TestUserUpdate:
         }
 
     def test_empty_profile_clears_the_biography(self, client, respx_mock):
-        respx_mock.post("/users/trent_reznor").mock(
-            return_value=respx.MockResponse(200, json=make_user())
-        )
+        respx_mock.post("/users/trent_reznor").respond(200, json=make_user())
         client.users.get("trent_reznor").update(profile="")
         payload = json.loads(respx_mock.calls[0].request.content)
         assert payload == {"profile": ""}
@@ -112,8 +101,8 @@ def _all_submissions() -> dict:
 
 class TestUserSubmissions:
     def test_submissions_releases(self, client, respx_mock):
-        route = respx_mock.get("/users/trent_reznor/submissions").mock(
-            return_value=respx.MockResponse(200, json=_all_submissions())
+        route = respx_mock.get("/users/trent_reznor/submissions").respond(
+            200, json=_all_submissions()
         )
         lazy = client.users.get("trent_reznor")
         results = list(lazy.submissions.list(page=2, per_page=50))
@@ -125,8 +114,8 @@ class TestUserSubmissions:
         assert params["per_page"] == "50"
 
     def test_submissions_artists(self, client, respx_mock):
-        route = respx_mock.get("/users/trent_reznor/submissions").mock(
-            return_value=respx.MockResponse(200, json=_all_submissions())
+        route = respx_mock.get("/users/trent_reznor/submissions").respond(
+            200, json=_all_submissions()
         )
         lazy = client.users.get("trent_reznor")
         results = list(lazy.submissions.artists.list(page=2, per_page=50))
@@ -137,8 +126,8 @@ class TestUserSubmissions:
         assert params["per_page"] == "50"
 
     def test_submissions_labels(self, client, respx_mock):
-        route = respx_mock.get("/users/trent_reznor/submissions").mock(
-            return_value=respx.MockResponse(200, json=_all_submissions())
+        route = respx_mock.get("/users/trent_reznor/submissions").respond(
+            200, json=_all_submissions()
         )
         lazy = client.users.get("trent_reznor")
         results = list(lazy.submissions.labels.list(page=2, per_page=50))
@@ -151,10 +140,8 @@ class TestUserSubmissions:
 
 class TestUserContributions:
     def test_contributions_list(self, client, respx_mock):
-        route = respx_mock.get("/users/trent_reznor/contributions").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("contributions", [make_release()])
-            )
+        route = respx_mock.get("/users/trent_reznor/contributions").respond(
+            200, json=make_paginated_response("contributions", [make_release()])
         )
         lazy = client.users.get("trent_reznor")
         results = list(lazy.contributions.list(sort="label", sort_order="asc"))
@@ -168,10 +155,8 @@ class TestUserContributions:
 
 class TestUserInventory:
     def test_inventory_list(self, client, respx_mock):
-        route = respx_mock.get("/users/trent_reznor/inventory").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("listings", [make_listing()])
-            )
+        route = respx_mock.get("/users/trent_reznor/inventory").respond(
+            200, json=make_paginated_response("listings", [make_listing()])
         )
         lazy = client.users.get("trent_reznor")
         results = list(
@@ -185,11 +170,9 @@ class TestUserInventory:
         assert params["status"] == "For Sale"
 
     def test_inventory_list_with_empty_shipping_prices(self, client, respx_mock):
-        respx_mock.get("/users/redscroll/inventory").mock(
-            return_value=respx.MockResponse(
-                200,
-                json=make_paginated_response("listings", [make_inventory_listing()]),
-            )
+        respx_mock.get("/users/redscroll/inventory").respond(
+            200,
+            json=make_paginated_response("listings", [make_inventory_listing()]),
         )
         lazy = client.users.get("redscroll")
         results = list(lazy.inventory.list())
@@ -201,9 +184,7 @@ class TestUserInventory:
 
 class TestUserNamespace:
     def test_identity(self, client, respx_mock):
-        respx_mock.get("/oauth/identity").mock(
-            return_value=respx.MockResponse(200, json=make_identity())
-        )
+        respx_mock.get("/oauth/identity").respond(200, json=make_identity())
         result = client.user.identity()
         assert isinstance(result, Identity)
         assert result.username == "trent_reznor"
@@ -211,17 +192,13 @@ class TestUserNamespace:
 
 class TestUserModel:
     def test_required_fields(self, client, respx_mock):
-        respx_mock.get("/users/x").mock(
-            return_value=respx.MockResponse(200, json={"id": 1, "username": "x"})
-        )
+        respx_mock.get("/users/x").respond(200, json={"id": 1, "username": "x"})
         lazy = client.users.get("x")
         assert lazy.name is None
 
     def test_extra_allow(self, client, respx_mock):
-        respx_mock.get("/users/x").mock(
-            return_value=respx.MockResponse(
-                200, json={"id": 1, "username": "x", "_unknown_extra_field": "test"}
-            )
+        respx_mock.get("/users/x").respond(
+            200, json={"id": 1, "username": "x", "_unknown_extra_field": "test"}
         )
         lazy = client.users.get("x")
         assert lazy.model_extra["_unknown_extra_field"] == "test"

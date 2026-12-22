@@ -350,16 +350,14 @@ class TestInterruption:
     def test_interrupted_work_after_the_response_emits_one_event(
         self, client, respx_mock, events
     ):
-        respx_mock.get("/releases/352665").mock(
-            return_value=respx.MockResponse(
-                200,
-                json=make_release(),
-                headers={
-                    "X-Discogs-Ratelimit": "60",
-                    "X-Discogs-Ratelimit-Used": "1",
-                    "X-Discogs-Ratelimit-Remaining": "59",
-                },
-            )
+        respx_mock.get("/releases/352665").respond(
+            200,
+            json=make_release(),
+            headers={
+                "X-Discogs-Ratelimit": "60",
+                "X-Discogs-Ratelimit-Used": "1",
+                "X-Discogs-Ratelimit-Remaining": "59",
+            },
         )
 
         def parse(body):
@@ -388,9 +386,7 @@ class TestInterruption:
             on_request=events.append,
             http_client=httpx2.Client(event_hooks={"response": [refuse]}),
         )
-        respx_mock.get("/releases/352665").mock(
-            return_value=respx.MockResponse(404, json={}, headers=RATE_HEADERS)
-        )
+        respx_mock.get("/releases/352665").respond(404, json={}, headers=RATE_HEADERS)
 
         with (
             client.request_budget(5) as budget,

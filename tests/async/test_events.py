@@ -95,10 +95,8 @@ class TestRequestEvents:
         events: list[RequestEvent] = []
         headers = {**RATELIMIT_HEADERS, "Retry-After": "17"}
         with mock_router() as router:
-            router.get("/releases/352665").mock(
-                return_value=respx.MockResponse(
-                    429, json={"message": "slow down"}, headers=headers
-                )
+            router.get("/releases/352665").respond(
+                429, json={"message": "slow down"}, headers=headers
             )
             client = AsyncDiscogs(token="t", max_retries=0, on_request=events.append)
             with pytest.raises(RateLimitError) as exc_info:

@@ -18,10 +18,8 @@ from tests.documented_payloads import SEARCH_RESULT
 
 class TestSearch:
     async def test_query_remapped_to_q(self, client, respx_mock):
-        respx_mock.get("/database/search").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("results", [make_search_result()])
-            )
+        respx_mock.get("/database/search").respond(
+            200, json=make_paginated_response("results", [make_search_result()])
         )
         results = [item async for item in client.search(query="nine inch nails")]
         assert len(results) == 1
@@ -30,10 +28,8 @@ class TestSearch:
         assert "q" in dict(request.url.params)
 
     async def test_none_values_filtered(self, client, respx_mock):
-        respx_mock.get("/database/search").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("results", [make_search_result()])
-            )
+        respx_mock.get("/database/search").respond(
+            200, json=make_paginated_response("results", [make_search_result()])
         )
         results = [item async for item in client.search(query="test", type=None)]
         assert len(results) == 1
@@ -42,10 +38,8 @@ class TestSearch:
 
     async def test_returns_search_results(self, client, respx_mock):
         items = [make_search_result(id=i, title=f"R{i}") for i in range(3)]
-        respx_mock.get("/database/search").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("results", items)
-            )
+        respx_mock.get("/database/search").respond(
+            200, json=make_paginated_response("results", items)
         )
         results = [item async for item in client.search(query="test")]
         assert len(results) == 3
@@ -84,10 +78,8 @@ class TestSearch:
         ]
 
     async def test_additional_params(self, client, respx_mock):
-        route = respx_mock.get("/database/search").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("results", [make_search_result()])
-            )
+        route = respx_mock.get("/database/search").respond(
+            200, json=make_paginated_response("results", [make_search_result()])
         )
         results = [
             item
@@ -126,23 +118,19 @@ class TestSearch:
 
 class TestSearchResultModel:
     async def test_required_fields(self, client, respx_mock):
-        respx_mock.get("/database/search").mock(
-            return_value=respx.MockResponse(
-                200,
-                json=make_paginated_response("results", [{"id": 1, "title": "T"}]),
-            )
+        respx_mock.get("/database/search").respond(
+            200,
+            json=make_paginated_response("results", [{"id": 1, "title": "T"}]),
         )
         results = [item async for item in client.search(query="t")]
         assert results[0].type is None
 
     async def test_extra_allow(self, client, respx_mock):
-        respx_mock.get("/database/search").mock(
-            return_value=respx.MockResponse(
-                200,
-                json=make_paginated_response(
-                    "results", [{"id": 1, "title": "T", "_unknown_extra_field": "test"}]
-                ),
-            )
+        respx_mock.get("/database/search").respond(
+            200,
+            json=make_paginated_response(
+                "results", [{"id": 1, "title": "T", "_unknown_extra_field": "test"}]
+            ),
         )
         results = [item async for item in client.search(query="t")]
         assert results[0].model_extra["_unknown_extra_field"] == "test"
@@ -150,10 +138,8 @@ class TestSearchResultModel:
 
 class TestSearchResultUri:
     async def _search_one(self, client, respx_mock, item):
-        respx_mock.get("/database/search").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("results", [item])
-            )
+        respx_mock.get("/database/search").respond(
+            200, json=make_paginated_response("results", [item])
         )
         return await anext(client.search(query="t"))
 

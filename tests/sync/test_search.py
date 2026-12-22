@@ -18,10 +18,8 @@ from tests.documented_payloads import SEARCH_RESULT
 
 class TestSearch:
     def test_query_remapped_to_q(self, client, respx_mock):
-        respx_mock.get("/database/search").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("results", [make_search_result()])
-            )
+        respx_mock.get("/database/search").respond(
+            200, json=make_paginated_response("results", [make_search_result()])
         )
         results = list(client.search(query="nine inch nails"))
         assert len(results) == 1
@@ -29,10 +27,8 @@ class TestSearch:
         assert "q" in dict(request.url.params)
 
     def test_none_values_filtered(self, client, respx_mock):
-        respx_mock.get("/database/search").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("results", [make_search_result()])
-            )
+        respx_mock.get("/database/search").respond(
+            200, json=make_paginated_response("results", [make_search_result()])
         )
         results = list(client.search(query="test", type=None))
         assert len(results) == 1
@@ -41,10 +37,8 @@ class TestSearch:
 
     def test_returns_search_results(self, client, respx_mock):
         items = [make_search_result(id=i, title=f"R{i}") for i in range(3)]
-        respx_mock.get("/database/search").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("results", items)
-            )
+        respx_mock.get("/database/search").respond(
+            200, json=make_paginated_response("results", items)
         )
         results = list(client.search(query="test"))
         assert len(results) == 3
@@ -83,10 +77,8 @@ class TestSearch:
         ]
 
     def test_additional_params(self, client, respx_mock):
-        route = respx_mock.get("/database/search").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("results", [make_search_result()])
-            )
+        route = respx_mock.get("/database/search").respond(
+            200, json=make_paginated_response("results", [make_search_result()])
         )
         results = list(client.search(query="test", type="release", year="1994"))
         assert len(results) == 1
@@ -122,10 +114,8 @@ class TestSearch:
 
 class TestSearchResultUri:
     def _search_one(self, client, respx_mock, item):
-        respx_mock.get("/database/search").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("results", [item])
-            )
+        respx_mock.get("/database/search").respond(
+            200, json=make_paginated_response("results", [item])
         )
         return next(client.search(query="t"))
 

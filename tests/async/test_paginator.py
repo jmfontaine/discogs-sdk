@@ -31,10 +31,8 @@ RELEASES_PAGE_2 = f"{RELEASES}?page=2&per_page=1"
 class TestSinglePage:
     async def test_iterates_all_items(self, client, respx_mock):
         items = [make_release(id=i, title=f"R{i}") for i in range(3)]
-        respx_mock.get("/releases").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("releases", items)
-            )
+        respx_mock.get("/releases").respond(
+            200, json=make_paginated_response("releases", items)
         )
         page = AsyncPage(
             client=client,
@@ -48,10 +46,8 @@ class TestSinglePage:
         assert all(isinstance(r, Release) for r in results)
 
     async def test_stops_after_single_page(self, client, respx_mock):
-        respx_mock.get("/releases").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("releases", [make_release()])
-            )
+        respx_mock.get("/releases").respond(
+            200, json=make_paginated_response("releases", [make_release()])
         )
         page = AsyncPage(
             client=client,
@@ -108,10 +104,8 @@ class TestMultiPage:
 
 class TestEmptyPage:
     async def test_empty_yields_nothing(self, client, respx_mock):
-        respx_mock.get("/releases").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("releases", [])
-            )
+        respx_mock.get("/releases").respond(
+            200, json=make_paginated_response("releases", [])
         )
         page = AsyncPage(
             client=client,
@@ -166,9 +160,7 @@ class TestItemsPath:
             "pagination": {"page": 1, "pages": 1, "urls": {}},
             "submissions": {"releases": [make_release(id=1), make_release(id=2)]},
         }
-        respx_mock.get("/users/trent_reznor/submissions").mock(
-            return_value=respx.MockResponse(200, json=body)
-        )
+        respx_mock.get("/users/trent_reznor/submissions").respond(200, json=body)
         page = AsyncPage(
             client=client,
             path="/users/trent_reznor/submissions",
@@ -181,9 +173,7 @@ class TestItemsPath:
 
     async def test_missing_items_path_key(self, client, respx_mock):
         body = {"pagination": {"page": 1, "pages": 1, "urls": {}}}
-        respx_mock.get("/users/trent_reznor/submissions").mock(
-            return_value=respx.MockResponse(200, json=body)
-        )
+        respx_mock.get("/users/trent_reznor/submissions").respond(200, json=body)
         page = AsyncPage(
             client=client,
             path="/users/trent_reznor/submissions",
@@ -217,9 +207,7 @@ class TestItemsArguments:
 
 class TestErrors:
     async def test_error_on_first_page(self, no_retry_client, respx_mock):
-        respx_mock.get("/releases").mock(
-            return_value=respx.MockResponse(500, json={"message": "Server Error"})
-        )
+        respx_mock.get("/releases").respond(500, json={"message": "Server Error"})
         page = AsyncPage(
             client=no_retry_client,
             path="/releases",
@@ -275,18 +263,16 @@ class TestPaginationMetadata:
         assert page.per_page is None
 
     async def test_populated_after_first_iteration(self, client, respx_mock):
-        respx_mock.get("/releases").mock(
-            return_value=respx.MockResponse(
-                200,
-                json=make_paginated_response(
-                    "releases",
-                    [make_release()],
-                    page=1,
-                    pages=3,
-                    per_page=25,
-                    total_items=75,
-                ),
-            )
+        respx_mock.get("/releases").respond(
+            200,
+            json=make_paginated_response(
+                "releases",
+                [make_release()],
+                page=1,
+                pages=3,
+                per_page=25,
+                total_items=75,
+            ),
         )
         page = AsyncPage(
             client=client,
@@ -310,9 +296,7 @@ class TestPaginationMetadata:
             "next": f"{BASE_URL}/releases?page=3",
             "last": f"{BASE_URL}/releases?page=30",
         }
-        respx_mock.get("/releases").mock(
-            return_value=respx.MockResponse(200, json=body)
-        )
+        respx_mock.get("/releases").respond(200, json=body)
         page = AsyncPage(
             client=client,
             path="/releases",
@@ -327,10 +311,8 @@ class TestPaginationMetadata:
         assert page.last_url == f"{BASE_URL}/releases?page=30"
 
     async def test_urls_are_none_on_a_single_page(self, client, respx_mock):
-        respx_mock.get("/releases").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("releases", [make_release()])
-            )
+        respx_mock.get("/releases").respond(
+            200, json=make_paginated_response("releases", [make_release()])
         )
         page = AsyncPage(
             client=client,
@@ -391,13 +373,9 @@ class TestPaginationMetadata:
 class TestPageParam:
     async def test_page_overrides_default(self, client, respx_mock):
         """When page is passed in params, it overrides the default page=1."""
-        respx_mock.get("/releases").mock(
-            return_value=respx.MockResponse(
-                200,
-                json=make_paginated_response(
-                    "releases", [make_release()], page=3, pages=5
-                ),
-            )
+        respx_mock.get("/releases").respond(
+            200,
+            json=make_paginated_response("releases", [make_release()], page=3, pages=5),
         )
         page = AsyncPage(
             client=client,
@@ -414,11 +392,9 @@ class TestPageParam:
 
     async def test_per_page_passed_through(self, client, respx_mock):
         """per_page param is sent to the API."""
-        respx_mock.get("/releases").mock(
-            return_value=respx.MockResponse(
-                200,
-                json=make_paginated_response("releases", [make_release()], per_page=10),
-            )
+        respx_mock.get("/releases").respond(
+            200,
+            json=make_paginated_response("releases", [make_release()], per_page=10),
         )
         page = AsyncPage(
             client=client,
@@ -436,13 +412,11 @@ class TestPageParam:
 
 class TestCustomItemsKey:
     async def test_custom_key(self, client, respx_mock):
-        respx_mock.get("/wants").mock(
-            return_value=respx.MockResponse(
-                200,
-                json=make_paginated_response(
-                    "wants", [{"id": 1, "basic_information": {"id": 1}}]
-                ),
-            )
+        respx_mock.get("/wants").respond(
+            200,
+            json=make_paginated_response(
+                "wants", [{"id": 1, "basic_information": {"id": 1}}]
+            ),
         )
         from discogs_sdk.models.wantlist import Want
 

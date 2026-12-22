@@ -93,10 +93,8 @@ class TestRetryOn429:
         mock_sleep.assert_called_once_with(0.0)
 
     async def test_exhausts_retries_raises_rate_limit_error(self, client, respx_mock):
-        route = respx_mock.get("/releases/1").mock(
-            return_value=respx.MockResponse(
-                429, json={"message": "Rate limited"}, headers={"Retry-After": "10"}
-            ),
+        route = respx_mock.get("/releases/1").respond(
+            429, json={"message": "Rate limited"}, headers={"Retry-After": "10"}
         )
 
         with patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
@@ -117,10 +115,8 @@ class TestRetryAfterCap:
         client = AsyncDiscogs(
             token="test-token", max_retries=3, on_request=events.append
         )
-        route = respx_mock.get("/releases/1").mock(
-            return_value=respx.MockResponse(
-                429, json={"message": "Rate limited"}, headers={"Retry-After": "3600"}
-            ),
+        route = respx_mock.get("/releases/1").respond(
+            429, json={"message": "Rate limited"}, headers={"Retry-After": "3600"}
         )
 
         with patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
@@ -135,10 +131,8 @@ class TestRetryAfterCap:
         assert [(e.status_code, e.attempts) for e in events] == [(429, 1)]
 
     async def test_long_server_error_raises_without_waiting(self, client, respx_mock):
-        route = respx_mock.get("/releases/1").mock(
-            return_value=respx.MockResponse(
-                503, text="Service Unavailable", headers={"Retry-After": "3600"}
-            ),
+        route = respx_mock.get("/releases/1").respond(
+            503, text="Service Unavailable", headers={"Retry-After": "3600"}
         )
 
         with patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
@@ -185,10 +179,8 @@ class TestRetryOn5xx:
         assert isinstance(result, Release)
 
     async def test_exhausts_retries_raises_api_error(self, client, respx_mock):
-        route = respx_mock.get("/releases/1").mock(
-            return_value=respx.MockResponse(
-                500, json={"message": "Internal Server Error"}
-            ),
+        route = respx_mock.get("/releases/1").respond(
+            500, json={"message": "Internal Server Error"}
         )
 
         with patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
@@ -267,8 +259,8 @@ class TestRetryOnConnectionError:
 class TestMaxRetriesZero:
     async def test_no_retry_on_429(self, respx_mock):
         client = AsyncDiscogs(token="test-token", max_retries=0)
-        route = respx_mock.get("/releases/1").mock(
-            return_value=respx.MockResponse(429, json={"message": "Rate limited"}),
+        route = respx_mock.get("/releases/1").respond(
+            429, json={"message": "Rate limited"}
         )
 
         with patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
@@ -281,10 +273,8 @@ class TestMaxRetriesZero:
 
     async def test_no_retry_on_5xx(self, respx_mock):
         client = AsyncDiscogs(token="test-token", max_retries=0)
-        route = respx_mock.get("/releases/1").mock(
-            return_value=respx.MockResponse(
-                503, json={"message": "Service Unavailable"}
-            ),
+        route = respx_mock.get("/releases/1").respond(
+            503, json={"message": "Service Unavailable"}
         )
 
         with patch("asyncio.sleep", new_callable=AsyncMock) as mock_sleep:
@@ -424,8 +414,8 @@ class TestWriteRetrySafety:
     ):
         csv_file = tmp_path / "inventory.csv"
         csv_file.write_text("release_id,price\n352665,29.99\n")
-        route = respx_mock.post("/inventory/upload/add").mock(
-            return_value=respx.MockResponse(502, json={"message": "Bad Gateway"})
+        route = respx_mock.post("/inventory/upload/add").respond(
+            502, json={"message": "Bad Gateway"}
         )
 
         with (
@@ -441,10 +431,8 @@ class TestWriteRetrySafety:
     async def test_delete_is_not_replayed_after_a_server_error(
         self, client, respx_mock
     ):
-        route = respx_mock.delete("/marketplace/listings/1").mock(
-            return_value=respx.MockResponse(
-                503, json={"message": "Service Unavailable"}
-            )
+        route = respx_mock.delete("/marketplace/listings/1").respond(
+            503, json={"message": "Service Unavailable"}
         )
 
         with (
@@ -528,10 +516,8 @@ class TestWriteRetrySafety:
     async def test_rate_limited_mutation_is_not_replayed(
         self, client, respx_mock, mutation
     ):
-        route = respx_mock.request(mutation.method, mutation.path).mock(
-            return_value=respx.MockResponse(
-                429, json={"message": "Rate limited"}, headers={"Retry-After": "10"}
-            )
+        route = respx_mock.request(mutation.method, mutation.path).respond(
+            429, json={"message": "Rate limited"}, headers={"Retry-After": "10"}
         )
 
         with (
@@ -545,10 +531,8 @@ class TestWriteRetrySafety:
         mock_sleep.assert_not_called()
 
     async def test_put_is_not_replayed_after_a_server_error(self, client, respx_mock):
-        route = respx_mock.put("/releases/352665/rating/trent_reznor").mock(
-            return_value=respx.MockResponse(
-                503, json={"message": "Service Unavailable"}
-            )
+        route = respx_mock.put("/releases/352665/rating/trent_reznor").respond(
+            503, json={"message": "Service Unavailable"}
         )
 
         with (

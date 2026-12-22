@@ -13,7 +13,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-import respx
 from pydantic import BaseModel
 
 from discogs_sdk import AsyncDiscogs
@@ -75,9 +74,7 @@ async def test_documented_error_body_raises_its_exception(name: str) -> None:
     body = {"message": "You don't have permission to access this resource."}
 
     with mock_router() as mock:
-        mock.get("/releases/352665").mock(
-            return_value=respx.MockResponse(entry.status, json=body)
-        )
+        mock.get("/releases/352665").respond(entry.status, json=body)
         async with AsyncDiscogs(token="t", max_retries=0) as client:
             with pytest.raises(entry.error) as raised:
                 await client.releases.get(352665)

@@ -6,7 +6,6 @@ import contextlib
 import copy
 
 import pytest
-import respx
 
 from discogs_sdk._exceptions import NotFoundError
 from discogs_sdk._sync._lazy import LazyResource
@@ -26,26 +25,20 @@ class TestCreation:
 
 class TestAutoResolve:
     def test_attribute_access_triggers_http(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         lazy = client.releases.get(400027)
         assert lazy.title == "The Downward Spiral"
         assert respx_mock.calls.call_count == 1
 
     def test_second_access_cached(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         lazy = client.releases.get(400027)
         _ = lazy.title
         _ = lazy.year
         assert respx_mock.calls.call_count == 1
 
     def test_error_raises(self, client, respx_mock):
-        respx_mock.get("/releases/999").mock(
-            return_value=respx.MockResponse(404, json={"message": "Not Found"})
-        )
+        respx_mock.get("/releases/999").respond(404, json={"message": "Not Found"})
         lazy = client.releases.get(999)
         with pytest.raises(NotFoundError):
             _ = lazy.title
@@ -74,9 +67,7 @@ class TestPrivateNameProbes:
         assert respx_mock.calls.call_count == 0
 
     def test_probes_are_not_delegated_after_resolution(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         lazy = client.releases.get(400027)
         assert lazy.title == "The Downward Spiral"
         # The resolved Release defines __deepcopy__; the proxy still does not.
@@ -87,9 +78,7 @@ class TestPrivateNameProbes:
 
 class TestGetItem:
     def test_getitem_resolves_and_raises_not_subscriptable(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         lazy = client.releases.get(400027)
         # Pydantic models don't support subscript by default
         with pytest.raises(TypeError):
@@ -120,9 +109,7 @@ class TestSubResources:
 
 class TestReadOnly:
     def test_field_assignment_raises_before_any_request(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         lazy = client.releases.get(400027)
         with pytest.raises(AttributeError, match="'title'.*read-only"):
             lazy.title = "x"
@@ -131,9 +118,7 @@ class TestReadOnly:
         assert respx_mock.calls.call_count == 1
 
     def test_field_assignment_raises_after_resolution(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         lazy = client.releases.get(400027)
         _ = lazy.title
         with pytest.raises(AttributeError, match="'title'.*read-only"):
@@ -159,9 +144,7 @@ class TestRepr:
         assert "Release" in r
 
     def test_repr_after_resolve(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         lazy = client.releases.get(400027)
         _ = lazy.title  # triggers resolve
         r = repr(lazy)
@@ -170,9 +153,7 @@ class TestRepr:
 
 class TestTypedSurface:
     def test_attribute_access_resolves_the_model(self, client, respx_mock):
-        respx_mock.get("/releases/400027").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/400027").respond(200, json=make_release())
         resolved = client.releases.get(400027)
         assert resolved.title == "The Downward Spiral"
 

@@ -25,9 +25,7 @@ async def _noop_sleep(_: float) -> None:
 
 class TestRequestResponseLogging:
     async def test_logs_request_and_response(self, client, respx_mock, caplog):
-        respx_mock.get("/releases/1").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/1").respond(200, json=make_release())
 
         with caplog.at_level(logging.DEBUG, logger="discogs_sdk"):
             result = await client.releases.get(1)
@@ -134,10 +132,8 @@ class TestRetryLogging:
         assert "attempt 2/2" in retry_logs[0].message
 
     async def test_logs_cap_instead_of_retry(self, client, respx_mock, caplog):
-        respx_mock.get("/releases/1").mock(
-            return_value=respx.MockResponse(
-                429, json={"message": "Rate limited"}, headers={"Retry-After": "3600"}
-            )
+        respx_mock.get("/releases/1").respond(
+            429, json={"message": "Rate limited"}, headers={"Retry-After": "3600"}
         )
 
         with caplog.at_level(logging.DEBUG, logger="discogs_sdk"):
@@ -198,9 +194,7 @@ class TestConnectionErrorLogging:
 
 class TestNoSensitiveDataLogged:
     async def test_auth_token_not_in_logs(self, client, respx_mock, caplog):
-        respx_mock.get("/releases/1").mock(
-            return_value=respx.MockResponse(200, json=make_release())
-        )
+        respx_mock.get("/releases/1").respond(200, json=make_release())
 
         with caplog.at_level(logging.DEBUG, logger="discogs_sdk"):
             result = await client.releases.get(1)

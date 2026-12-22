@@ -6,7 +6,6 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx2
 import pytest
-import respx
 
 from discogs_sdk._events import RateLimit
 from discogs_sdk._exceptions import (
@@ -46,10 +45,8 @@ HELPERS = [
 class TestGetRequestToken:
     def test_returns_request_token(self):
         with mock_router() as router:
-            route = router.get("/oauth/request_token").mock(
-                return_value=respx.MockResponse(
-                    200, text="oauth_token=req-token&oauth_token_secret=req-secret"
-                )
+            route = router.get("/oauth/request_token").respond(
+                200, text="oauth_token=req-token&oauth_token_secret=req-secret"
             )
             result = get_request_token("ck", "cs")
             assert isinstance(result, RequestToken)
@@ -64,10 +61,8 @@ class TestGetRequestToken:
 
     def test_custom_callback_url(self):
         with mock_router() as router:
-            route = router.get("/oauth/request_token").mock(
-                return_value=respx.MockResponse(
-                    200, text="oauth_token=t&oauth_token_secret=s"
-                )
+            route = router.get("/oauth/request_token").respond(
+                200, text="oauth_token=t&oauth_token_secret=s"
             )
             result = get_request_token(
                 "ck", "cs", callback_url="https://example.com/cb"
@@ -78,10 +73,8 @@ class TestGetRequestToken:
 
     def test_401_raises_authentication_error(self):
         with mock_router() as router:
-            router.get(REQUEST_TOKEN_PATH).mock(
-                return_value=respx.MockResponse(
-                    401, json={"message": "Invalid consumer."}
-                )
+            router.get(REQUEST_TOKEN_PATH).respond(
+                401, json={"message": "Invalid consumer."}
             )
             with pytest.raises(AuthenticationError) as exc_info:
                 get_request_token("ck", "cs")
@@ -91,9 +84,7 @@ class TestGetRequestToken:
     def test_400_raises_api_error_with_body(self):
         body = "oauth_problem=parameter_absent"
         with mock_router() as router:
-            router.get(REQUEST_TOKEN_PATH).mock(
-                return_value=respx.MockResponse(400, text=body)
-            )
+            router.get(REQUEST_TOKEN_PATH).respond(400, text=body)
             with pytest.raises(DiscogsAPIError) as exc_info:
                 get_request_token("ck", "cs")
         assert type(exc_info.value) is DiscogsAPIError
@@ -103,11 +94,9 @@ class TestGetRequestToken:
     @pytest.mark.parametrize("token", ["a&b", "a b", "a&b c=d"])
     def test_authorize_url_encodes_token(self, token):
         with mock_router() as router:
-            router.get(REQUEST_TOKEN_PATH).mock(
-                return_value=respx.MockResponse(
-                    200,
-                    text=urlencode({"oauth_token": token, "oauth_token_secret": "s"}),
-                )
+            router.get(REQUEST_TOKEN_PATH).respond(
+                200,
+                text=urlencode({"oauth_token": token, "oauth_token_secret": "s"}),
             )
             result = get_request_token("ck", "cs")
         assert result.oauth_token == token
@@ -124,11 +113,9 @@ class TestGetRequestToken:
 class TestGetAccessToken:
     def test_returns_access_token(self):
         with mock_router() as router:
-            route = router.post("/oauth/access_token").mock(
-                return_value=respx.MockResponse(
-                    200,
-                    text="oauth_token=access-token&oauth_token_secret=access-secret",
-                )
+            route = router.post("/oauth/access_token").respond(
+                200,
+                text="oauth_token=access-token&oauth_token_secret=access-secret",
             )
             result = get_access_token(
                 "ck", "cs", "req-token", "req-secret", "verifier-123"
@@ -146,21 +133,17 @@ class TestGetAccessToken:
 
     def test_403_raises_forbidden_error(self):
         with mock_router() as router:
-            router.post(ACCESS_TOKEN_PATH).mock(
-                return_value=respx.MockResponse(403, json={"message": "Forbidden"})
-            )
+            router.post(ACCESS_TOKEN_PATH).respond(403, json={"message": "Forbidden"})
             with pytest.raises(ForbiddenError) as exc_info:
                 _access_token()
         assert exc_info.value.status_code == 403
 
     def test_429_raises_rate_limit_error_with_retry_after(self):
         with mock_router() as router:
-            router.post(ACCESS_TOKEN_PATH).mock(
-                return_value=respx.MockResponse(
-                    429,
-                    json={"message": "You are making requests too quickly."},
-                    headers={"Retry-After": "5"},
-                )
+            router.post(ACCESS_TOKEN_PATH).respond(
+                429,
+                json={"message": "You are making requests too quickly."},
+                headers={"Retry-After": "5"},
             )
             with pytest.raises(RateLimitError) as exc_info:
                 _access_token()
@@ -169,8 +152,8 @@ class TestGetAccessToken:
 
     def test_500_is_sent_once(self):
         with mock_router() as router:
-            route = router.post(ACCESS_TOKEN_PATH).mock(
-                return_value=respx.MockResponse(500, text="Internal Server Error")
+            route = router.post(ACCESS_TOKEN_PATH).respond(
+                500, text="Internal Server Error"
             )
             with pytest.raises(DiscogsAPIError) as exc_info:
                 _access_token()
@@ -192,16 +175,14 @@ class TestTokenResponseFailures:
     def test_oauth_problem_without_tokens(self, method, path, call):
         body = "oauth_problem=permission_denied"
         with mock_router() as router:
-            router.route(method=method, path=path).mock(
-                return_value=respx.MockResponse(
-                    200,
-                    text=body,
-                    headers={
-                        "X-Discogs-Ratelimit": "60",
-                        "X-Discogs-Ratelimit-Used": "14",
-                        "X-Discogs-Ratelimit-Remaining": "46",
-                    },
-                )
+            router.route(method=method, path=path).respond(
+                200,
+                text=body,
+                headers={
+                    "X-Discogs-Ratelimit": "60",
+                    "X-Discogs-Ratelimit-Used": "14",
+                    "X-Discogs-Ratelimit-Remaining": "46",
+                },
             )
             with pytest.raises(DiscogsAPIError) as exc_info:
                 call()
@@ -225,9 +206,7 @@ class TestTokenResponseFailures:
     @pytest.mark.parametrize(("method", "path", "call"), HELPERS)
     def test_missing_token_fields(self, method, path, call, body):
         with mock_router() as router:
-            router.route(method=method, path=path).mock(
-                return_value=respx.MockResponse(200, text=body)
-            )
+            router.route(method=method, path=path).respond(200, text=body)
             with pytest.raises(DiscogsAPIError) as exc_info:
                 call()
         assert type(exc_info.value) is DiscogsAPIError

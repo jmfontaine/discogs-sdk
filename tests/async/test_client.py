@@ -317,9 +317,7 @@ class TestCacheBranch:
     async def test_cached_get_served_without_http(self):
         """Second GET for the same URL returns cached response, no network call."""
         with mock_router() as router:
-            route = router.get("/releases/1").mock(
-                return_value=respx.MockResponse(200, json={"id": 1})
-            )
+            route = router.get("/releases/1").respond(200, json={"id": 1})
             client = AsyncDiscogs(token="t", cache=True)
             # First call: hits the network
             r1 = await client._send("GET", f"{BASE_URL}/releases/1")
@@ -341,15 +339,13 @@ class TestCacheBranch:
 
         compressed = gzip.compress(b'{"id": 1}')
         with mock_router() as router:
-            router.get("/releases/1").mock(
-                return_value=respx.MockResponse(
-                    200,
-                    content=compressed,
-                    headers={
-                        "content-encoding": "gzip",
-                        "content-type": "application/json",
-                    },
-                )
+            router.get("/releases/1").respond(
+                200,
+                content=compressed,
+                headers={
+                    "content-encoding": "gzip",
+                    "content-type": "application/json",
+                },
             )
             client = AsyncDiscogs(token="t", cache=True)
             r1 = await client._send("GET", f"{BASE_URL}/releases/1")
@@ -387,9 +383,7 @@ class TestCacheBranch:
 
     async def test_post_not_cached(self):
         with mock_router() as router:
-            route = router.post("/some/endpoint").mock(
-                return_value=respx.MockResponse(200, json={})
-            )
+            route = router.post("/some/endpoint").respond(200, json={})
             # A successful write clears the cache, so a stored POST response would
             # never be served back; only the cache's own traffic shows the bypass.
             cache = SpyCache()
@@ -403,8 +397,8 @@ class TestCacheBranch:
 
     async def test_non_2xx_not_cached(self):
         with mock_router() as router:
-            route = router.get("/releases/404").mock(
-                return_value=respx.MockResponse(404, json={"message": "not found"})
+            route = router.get("/releases/404").respond(
+                404, json={"message": "not found"}
             )
             client = AsyncDiscogs(token="t", cache=True, max_retries=0)
             for _ in range(2):
@@ -415,9 +409,7 @@ class TestCacheBranch:
 
     async def test_no_cache_context_manager(self):
         with mock_router() as router:
-            route = router.get("/releases/1").mock(
-                return_value=respx.MockResponse(200, json={"id": 1})
-            )
+            route = router.get("/releases/1").respond(200, json={"id": 1})
             client = AsyncDiscogs(token="t", cache=True)
             # Populate cache
             await client._send("GET", f"{BASE_URL}/releases/1")
@@ -433,9 +425,7 @@ class TestCacheBranch:
 
     async def test_nested_no_cache_scopes_stay_bypassed(self):
         with mock_router() as router:
-            route = router.get("/releases/1").mock(
-                return_value=respx.MockResponse(200, json={"id": 1})
-            )
+            route = router.get("/releases/1").respond(200, json={"id": 1})
             client = AsyncDiscogs(token="t", cache=True)
             await client._send("GET", f"{BASE_URL}/releases/1")
             assert route.call_count == 1
@@ -454,9 +444,7 @@ class TestCacheBranch:
 
     async def test_exception_restores_previous_bypass_state(self):
         with mock_router() as router:
-            route = router.get("/releases/1").mock(
-                return_value=respx.MockResponse(200, json={"id": 1})
-            )
+            route = router.get("/releases/1").respond(200, json={"id": 1})
             client = AsyncDiscogs(token="t", cache=True)
             await client._send("GET", f"{BASE_URL}/releases/1")
 
@@ -475,9 +463,7 @@ class TestCacheBranch:
         import asyncio
 
         with mock_router() as router:
-            route = router.get("/releases/1").mock(
-                return_value=respx.MockResponse(200, json={"id": 1})
-            )
+            route = router.get("/releases/1").respond(200, json={"id": 1})
             client = AsyncDiscogs(token="t", cache=True)
             await client._send("GET", f"{BASE_URL}/releases/1")
             assert route.call_count == 1
@@ -1222,9 +1208,7 @@ class TestLazyCacheOpen:
 class TestOAuthInSend:
     async def test_oauth_headers_injected(self):
         with mock_router() as router:
-            router.get("/releases/1").mock(
-                return_value=respx.MockResponse(200, json={"id": 1})
-            )
+            router.get("/releases/1").respond(200, json={"id": 1})
             client = AsyncDiscogs(
                 consumer_key="ck",
                 consumer_secret="cs",

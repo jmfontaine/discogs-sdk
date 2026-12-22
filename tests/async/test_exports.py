@@ -114,10 +114,8 @@ class TestExportsRequest:
 
 class TestExportsList:
     async def test_list(self, client, respx_mock):
-        route = respx_mock.get("/inventory/export").mock(
-            return_value=respx.MockResponse(
-                200, json=make_paginated_response("items", [make_export()])
-            )
+        route = respx_mock.get("/inventory/export").respond(
+            200, json=make_paginated_response("items", [make_export()])
         )
         results = [item async for item in client.exports.list(page=2, per_page=50)]
         assert len(results) == 1
@@ -133,9 +131,7 @@ class TestExportsGet:
         assert respx_mock.calls.call_count == 0
 
     async def test_get_resolves(self, client, respx_mock):
-        respx_mock.get("/inventory/export/1").mock(
-            return_value=respx.MockResponse(200, json=make_export())
-        )
+        respx_mock.get("/inventory/export/1").respond(200, json=make_export())
         result = await client.exports.get(1)
         assert isinstance(result, Export)
         assert result.id == 1
@@ -190,16 +186,14 @@ class TestExportStatusPolling:
 
 class TestExportsDownload:
     async def test_download_returns_bytes(self, client, respx_mock):
-        respx_mock.get("/inventory/export/1/download").mock(
-            return_value=respx.MockResponse(200, content=b"csv,data,here")
+        respx_mock.get("/inventory/export/1/download").respond(
+            200, content=b"csv,data,here"
         )
         result = await client.exports.download(1)
         assert result == b"csv,data,here"
 
     async def test_download_error(self, client, respx_mock):
-        respx_mock.get("/inventory/export/999/download").mock(
-            return_value=respx.MockResponse(404, text="Not Found")
-        )
+        respx_mock.get("/inventory/export/999/download").respond(404, text="Not Found")
         with pytest.raises(DiscogsAPIError):
             await client.exports.download(999)
 
@@ -213,17 +207,13 @@ class TestExportsDownload:
 
 class TestExportModel:
     async def test_required_fields(self, client, respx_mock):
-        respx_mock.get("/inventory/export/1").mock(
-            return_value=respx.MockResponse(200, json={"id": 1})
-        )
+        respx_mock.get("/inventory/export/1").respond(200, json={"id": 1})
         result = await client.exports.get(1)
         assert result.status is None
 
     async def test_extra_allow(self, client, respx_mock):
-        respx_mock.get("/inventory/export/1").mock(
-            return_value=respx.MockResponse(
-                200, json={"id": 1, "_unknown_extra_field": "test"}
-            )
+        respx_mock.get("/inventory/export/1").respond(
+            200, json={"id": 1, "_unknown_extra_field": "test"}
         )
         result = await client.exports.get(1)
         assert result.model_extra["_unknown_extra_field"] == "test"

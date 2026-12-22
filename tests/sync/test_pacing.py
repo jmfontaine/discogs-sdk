@@ -325,8 +325,8 @@ class TestNoWait:
 
 class TestInterrupt:
     def test_an_interrupted_wait_sends_nothing(self, client, respx_mock, clock):
-        route = respx_mock.get("/oauth/identity").mock(
-            return_value=respx.MockResponse(200, json=make_identity(), headers=SPENT)
+        route = respx_mock.get("/oauth/identity").respond(
+            200, json=make_identity(), headers=SPENT
         )
         client.user.identity()
 

@@ -14,7 +14,6 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
-import respx
 
 from discogs_sdk import AsyncDiscogs, Discogs
 from discogs_sdk.models.artist import Artist, ArtistRelease
@@ -180,26 +179,22 @@ def test_every_documented_body_is_accounted_for() -> None:
 
 class TestReleaseRoundTrip:
     async def test_get(self, client, respx_mock):
-        respx_mock.get("/releases/352665").mock(
-            return_value=respx.MockResponse(200, json=RELEASE)
-        )
+        respx_mock.get("/releases/352665").respond(200, json=RELEASE)
         result = await client.releases.get(352665)
         assert isinstance(result, Release)
         assert result.community.have == 25185
         assert result.extra_artists[0].role == "Producer, Written-By"
 
     async def test_rating(self, client, respx_mock):
-        respx_mock.get("/releases/352665/rating").mock(
-            return_value=respx.MockResponse(200, json=COMMUNITY_RATING)
-        )
+        respx_mock.get("/releases/352665/rating").respond(200, json=COMMUNITY_RATING)
         lazy = client.releases.get(352665)
         result = await lazy.rating.get()
         assert isinstance(result, CommunityRating)
         assert result.rating.average == 4.62
 
     async def test_user_rating_get(self, client, respx_mock):
-        respx_mock.get("/releases/352665/rating/trent_reznor").mock(
-            return_value=respx.MockResponse(200, json=USER_RELEASE_RATING)
+        respx_mock.get("/releases/352665/rating/trent_reznor").respond(
+            200, json=USER_RELEASE_RATING
         )
         lazy = client.releases.get(352665)
         result = await lazy.rating.get("trent_reznor")
@@ -207,8 +202,8 @@ class TestReleaseRoundTrip:
         assert result.rating == 5
 
     async def test_user_rating_update(self, client, respx_mock):
-        respx_mock.put("/releases/352665/rating/trent_reznor").mock(
-            return_value=respx.MockResponse(200, json=USER_RELEASE_RATING)
+        respx_mock.put("/releases/352665/rating/trent_reznor").respond(
+            200, json=USER_RELEASE_RATING
         )
         lazy = client.releases.get(352665)
         result = await lazy.rating.update("trent_reznor", 5)
@@ -216,17 +211,15 @@ class TestReleaseRoundTrip:
         assert result.release_id == 352665
 
     async def test_stats(self, client, respx_mock):
-        respx_mock.get("/releases/352665/stats").mock(
-            return_value=respx.MockResponse(200, json=RELEASE_STATS)
-        )
+        respx_mock.get("/releases/352665/stats").respond(200, json=RELEASE_STATS)
         lazy = client.releases.get(352665)
         result = await lazy.stats.get()
         assert isinstance(result, ReleaseStats)
         assert result.num_have == 25185
 
     async def test_price_suggestions(self, client, respx_mock):
-        respx_mock.get("/marketplace/price_suggestions/352665").mock(
-            return_value=respx.MockResponse(200, json=PRICE_SUGGESTIONS)
+        respx_mock.get("/marketplace/price_suggestions/352665").respond(
+            200, json=PRICE_SUGGESTIONS
         )
         lazy = client.releases.get(352665)
         result = await lazy.price_suggestions.get()
@@ -234,8 +227,8 @@ class TestReleaseRoundTrip:
         assert result.conditions["Mint (M)"].value == 39.99
 
     async def test_marketplace_stats(self, client, respx_mock):
-        respx_mock.get("/marketplace/stats/352665").mock(
-            return_value=respx.MockResponse(200, json=MARKETPLACE_RELEASE_STATS)
+        respx_mock.get("/marketplace/stats/352665").respond(
+            200, json=MARKETPLACE_RELEASE_STATS
         )
         lazy = client.releases.get(352665)
         result = await lazy.marketplace_stats.get()
@@ -245,16 +238,14 @@ class TestReleaseRoundTrip:
 
 class TestMasterRoundTrip:
     async def test_get(self, client, respx_mock):
-        respx_mock.get("/masters/3719").mock(
-            return_value=respx.MockResponse(200, json=MASTER)
-        )
+        respx_mock.get("/masters/3719").respond(200, json=MASTER)
         result = await client.masters.get(3719)
         assert isinstance(result, Master)
         assert result.tracklist[0].extra_artists[0].role == "Producer, Written-By"
 
     async def test_versions_list(self, client, respx_mock):
-        respx_mock.get("/masters/3719/versions").mock(
-            return_value=respx.MockResponse(200, json=_envelope_body("master_versions"))
+        respx_mock.get("/masters/3719/versions").respond(
+            200, json=_envelope_body("master_versions")
         )
         lazy = client.masters.get(3719)
         results = [item async for item in lazy.versions.list()]
@@ -265,16 +256,14 @@ class TestMasterRoundTrip:
 
 class TestArtistRoundTrip:
     async def test_get(self, client, respx_mock):
-        respx_mock.get("/artists/3857").mock(
-            return_value=respx.MockResponse(200, json=ARTIST)
-        )
+        respx_mock.get("/artists/3857").respond(200, json=ARTIST)
         result = await client.artists.get(3857)
         assert isinstance(result, Artist)
         assert result.members[0].active is True
 
     async def test_releases_list(self, client, respx_mock):
-        respx_mock.get("/artists/3857/releases").mock(
-            return_value=respx.MockResponse(200, json=_envelope_body("artist_releases"))
+        respx_mock.get("/artists/3857/releases").respond(
+            200, json=_envelope_body("artist_releases")
         )
         lazy = client.artists.get(3857)
         results = [item async for item in lazy.releases.list()]
@@ -285,16 +274,14 @@ class TestArtistRoundTrip:
 
 class TestLabelRoundTrip:
     async def test_get(self, client, respx_mock):
-        respx_mock.get("/labels/647").mock(
-            return_value=respx.MockResponse(200, json=LABEL)
-        )
+        respx_mock.get("/labels/647").respond(200, json=LABEL)
         result = await client.labels.get(647)
         assert isinstance(result, Label)
         assert result.sub_labels[0].name == "Nothing Interactive"
 
     async def test_releases_list(self, client, respx_mock):
-        respx_mock.get("/labels/647/releases").mock(
-            return_value=respx.MockResponse(200, json=_envelope_body("label_releases"))
+        respx_mock.get("/labels/647/releases").respond(
+            200, json=_envelope_body("label_releases")
         )
         lazy = client.labels.get(647)
         results = [item async for item in lazy.releases.list()]
@@ -305,9 +292,7 @@ class TestLabelRoundTrip:
 
 class TestSearchRoundTrip:
     async def test_search(self, client, respx_mock):
-        respx_mock.get("/database/search").mock(
-            return_value=respx.MockResponse(200, json=_envelope_body("search"))
-        )
+        respx_mock.get("/database/search").respond(200, json=_envelope_body("search"))
         results = [item async for item in client.search(query="Downward Spiral")]
         assert len(results) == 1
         assert isinstance(results[0], SearchResult)
@@ -316,17 +301,13 @@ class TestSearchRoundTrip:
 
 class TestMarketplaceRoundTrip:
     async def test_listing_get(self, client, respx_mock):
-        respx_mock.get("/marketplace/listings/172723812").mock(
-            return_value=respx.MockResponse(200, json=LISTING)
-        )
+        respx_mock.get("/marketplace/listings/172723812").respond(200, json=LISTING)
         result = await client.marketplace.listings.get(172723812)
         assert isinstance(result, Listing)
         assert result.original_shipping_price.value == 2.5
 
     async def test_listing_create(self, client, respx_mock):
-        respx_mock.post("/marketplace/listings").mock(
-            return_value=respx.MockResponse(201, json=LISTING_CREATED)
-        )
+        respx_mock.post("/marketplace/listings").respond(201, json=LISTING_CREATED)
         created = await client.marketplace.listings.create(
             release_id=352665, condition="Mint (M)", price=39.99
         )
@@ -334,16 +315,14 @@ class TestMarketplaceRoundTrip:
         assert created.listing_id == LISTING_CREATED["listing_id"]
 
     async def test_order_get(self, client, respx_mock):
-        respx_mock.get("/marketplace/orders/1-1").mock(
-            return_value=respx.MockResponse(200, json=ORDER)
-        )
+        respx_mock.get("/marketplace/orders/1-1").respond(200, json=ORDER)
         result = await client.marketplace.orders.get("1-1")
         assert isinstance(result, Order)
         assert result.tracking.carrier == "UPS"
 
     async def test_orders_list(self, client, respx_mock):
-        respx_mock.get("/marketplace/orders").mock(
-            return_value=respx.MockResponse(200, json=_envelope_body("orders"))
+        respx_mock.get("/marketplace/orders").respond(
+            200, json=_envelope_body("orders")
         )
         results = [item async for item in client.marketplace.orders.list()]
         assert len(results) == 1
@@ -351,8 +330,8 @@ class TestMarketplaceRoundTrip:
         assert results[0].items[0].release.thumbnail == IMAGE_URL
 
     async def test_order_messages_list(self, client, respx_mock):
-        respx_mock.get("/marketplace/orders/1-1/messages").mock(
-            return_value=respx.MockResponse(200, json=_envelope_body("order_messages"))
+        respx_mock.get("/marketplace/orders/1-1/messages").respond(
+            200, json=_envelope_body("order_messages")
         )
         lazy = client.marketplace.orders.get("1-1")
         results = [item async for item in lazy.messages.list()]
@@ -361,9 +340,7 @@ class TestMarketplaceRoundTrip:
         assert results[0].refund.amount == 5.0
 
     async def test_fee_get(self, client, respx_mock):
-        respx_mock.get("/marketplace/fee/42.0").mock(
-            return_value=respx.MockResponse(200, json=FEE)
-        )
+        respx_mock.get("/marketplace/fee/42.0").respond(200, json=FEE)
         result = await client.marketplace.fee.get(price=42.0)
         assert isinstance(result, Fee)
         assert result.value == 0.42
@@ -372,16 +349,14 @@ class TestMarketplaceRoundTrip:
 
 class TestUserRoundTrip:
     async def test_get(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor").mock(
-            return_value=respx.MockResponse(200, json=USER)
-        )
+        respx_mock.get("/users/trent_reznor").respond(200, json=USER)
         result = await client.users.get("trent_reznor")
         assert isinstance(result, User)
         assert result.currency_code == "USD"
 
     async def test_inventory_list(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/inventory").mock(
-            return_value=respx.MockResponse(200, json=_envelope_body("inventory"))
+        respx_mock.get("/users/trent_reznor/inventory").respond(
+            200, json=_envelope_body("inventory")
         )
         lazy = client.users.get("trent_reznor")
         results = [item async for item in lazy.inventory.list()]
@@ -390,10 +365,8 @@ class TestUserRoundTrip:
         assert results[0].release.artist == INVENTORY_LISTING["release"]["artist"]
 
     async def test_submissions_list(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/submissions").mock(
-            return_value=respx.MockResponse(
-                200, json=_envelope_body("user_submissions")
-            )
+        respx_mock.get("/users/trent_reznor/submissions").respond(
+            200, json=_envelope_body("user_submissions")
         )
         lazy = client.users.get("trent_reznor")
         results = [item async for item in lazy.submissions.list()]
@@ -402,10 +375,8 @@ class TestUserRoundTrip:
         assert results[0].community.have == SUBMITTED_RELEASE["community"]["have"]
 
     async def test_contributions_list(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/contributions").mock(
-            return_value=respx.MockResponse(
-                200, json=_envelope_body("user_contributions")
-            )
+        respx_mock.get("/users/trent_reznor/contributions").respond(
+            200, json=_envelope_body("user_contributions")
         )
         lazy = client.users.get("trent_reznor")
         results = [item async for item in lazy.contributions.list()]
@@ -414,8 +385,8 @@ class TestUserRoundTrip:
         assert results[0].labels[0].resource_url == f"{BASE_URL}/labels/647"
 
     async def test_lists_list(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/lists").mock(
-            return_value=respx.MockResponse(200, json=_envelope_body("user_lists"))
+        respx_mock.get("/users/trent_reznor/lists").respond(
+            200, json=_envelope_body("user_lists")
         )
         lazy = client.users.get("trent_reznor")
         results = [item async for item in lazy.lists.list()]
@@ -424,8 +395,8 @@ class TestUserRoundTrip:
         assert results[0].description == LIST_SUMMARY["description"]
 
     async def test_collection_folders_list(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/collection/folders").mock(
-            return_value=respx.MockResponse(200, json={"folders": [COLLECTION_FOLDER]})
+        respx_mock.get("/users/trent_reznor/collection/folders").respond(
+            200, json={"folders": [COLLECTION_FOLDER]}
         )
         lazy = client.users.get("trent_reznor")
         results = await lazy.collection.folders.list()
@@ -434,10 +405,8 @@ class TestUserRoundTrip:
         assert results[0].resource_url == COLLECTION_FOLDER["resource_url"]
 
     async def test_collection_folder_releases_list(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/collection/folders/1/releases").mock(
-            return_value=respx.MockResponse(
-                200, json=_envelope_body("collection_items_by_folder")
-            )
+        respx_mock.get("/users/trent_reznor/collection/folders/1/releases").respond(
+            200, json=_envelope_body("collection_items_by_folder")
         )
         lazy = client.users.get("trent_reznor")
         folder = lazy.collection.folders.get(1)
@@ -447,8 +416,8 @@ class TestUserRoundTrip:
         assert results[0].notes[0].field_id == 1
 
     async def test_collection_fields_list(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/collection/fields").mock(
-            return_value=respx.MockResponse(200, json={"fields": [COLLECTION_FIELD]})
+        respx_mock.get("/users/trent_reznor/collection/fields").respond(
+            200, json={"fields": [COLLECTION_FIELD]}
         )
         lazy = client.users.get("trent_reznor")
         results = await lazy.collection.fields.list()
@@ -459,7 +428,7 @@ class TestUserRoundTrip:
     async def test_collection_add_release_to_folder(self, client, respx_mock):
         respx_mock.post(
             "/users/trent_reznor/collection/folders/1/releases/352665"
-        ).mock(return_value=respx.MockResponse(201, json=COLLECTION_INSTANCE_CREATED))
+        ).respond(201, json=COLLECTION_INSTANCE_CREATED)
         lazy = client.users.get("trent_reznor")
         created = await lazy.collection.folders.get(1).releases.create(
             release_id=352665
@@ -468,8 +437,8 @@ class TestUserRoundTrip:
         assert created.instance_id == 45274429
 
     async def test_collection_value(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/collection/value").mock(
-            return_value=respx.MockResponse(200, json=COLLECTION_VALUE)
+        respx_mock.get("/users/trent_reznor/collection/value").respond(
+            200, json=COLLECTION_VALUE
         )
         lazy = client.users.get("trent_reznor")
         value = await lazy.collection.value.get()
@@ -477,8 +446,8 @@ class TestUserRoundTrip:
         assert value.median == COLLECTION_VALUE["median"]
 
     async def test_wantlist_list(self, client, respx_mock):
-        respx_mock.get("/users/trent_reznor/wants").mock(
-            return_value=respx.MockResponse(200, json=_envelope_body("wantlist"))
+        respx_mock.get("/users/trent_reznor/wants").respond(
+            200, json=_envelope_body("wantlist")
         )
         lazy = client.users.get("trent_reznor")
         results = [item async for item in lazy.wantlist.list()]
@@ -487,17 +456,15 @@ class TestUserRoundTrip:
         assert results[0].basic_information.formats[0].text == "180 Gram"
 
     async def test_wantlist_create(self, client, respx_mock):
-        respx_mock.put("/users/trent_reznor/wants/352665").mock(
-            return_value=respx.MockResponse(201, json=ADDED_WANT)
-        )
+        respx_mock.put("/users/trent_reznor/wants/352665").respond(201, json=ADDED_WANT)
         lazy = client.users.get("trent_reznor")
         result = await lazy.wantlist.create(release_id=352665)
         assert isinstance(result, Want)
         assert result.basic_information.labels[0].entity_type_name == "Label"
 
     async def test_wantlist_update(self, client, respx_mock):
-        respx_mock.post("/users/trent_reznor/wants/352665").mock(
-            return_value=respx.MockResponse(200, json=ADDED_WANT)
+        respx_mock.post("/users/trent_reznor/wants/352665").respond(
+            200, json=ADDED_WANT
         )
         lazy = client.users.get("trent_reznor")
         result = await lazy.wantlist.update(352665, notes="Original US pressing")
@@ -505,9 +472,7 @@ class TestUserRoundTrip:
         assert result.basic_information.labels[0].catalog_number == "HALO EIGHT"
 
     async def test_lists_get(self, client, respx_mock):
-        respx_mock.get("/lists/1").mock(
-            return_value=respx.MockResponse(200, json=LIST_DETAIL)
-        )
+        respx_mock.get("/lists/1").respond(200, json=LIST_DETAIL)
         result = await client.lists.get(1)
         assert isinstance(result, List_)
         assert result.items[0].image_url == IMAGE_URL
@@ -515,17 +480,13 @@ class TestUserRoundTrip:
 
 class TestUserNamespaceRoundTrip:
     async def test_identity(self, client, respx_mock):
-        respx_mock.get("/oauth/identity").mock(
-            return_value=respx.MockResponse(200, json=IDENTITY)
-        )
+        respx_mock.get("/oauth/identity").respond(200, json=IDENTITY)
         result = await client.user.identity()
         assert isinstance(result, Identity)
         assert result.consumer_name == "NINApp"
 
     async def test_exports_get(self, client, respx_mock):
-        respx_mock.get("/inventory/export/599632").mock(
-            return_value=respx.MockResponse(200, json=EXPORT)
-        )
+        respx_mock.get("/inventory/export/599632").respond(200, json=EXPORT)
         result = await client.exports.get(599632)
         assert isinstance(result, Export)
         # Sent without an offset: read as Discogs server (Pacific) time.
@@ -535,8 +496,8 @@ class TestUserNamespaceRoundTrip:
         assert result.raw["created_ts"] == EXPORT["created_ts"]
 
     async def test_exports_list(self, client, respx_mock):
-        respx_mock.get("/inventory/export").mock(
-            return_value=respx.MockResponse(200, json=_envelope_body("recent_exports"))
+        respx_mock.get("/inventory/export").respond(
+            200, json=_envelope_body("recent_exports")
         )
         results = [item async for item in client.exports.list()]
         assert len(results) == 1
@@ -544,9 +505,7 @@ class TestUserNamespaceRoundTrip:
         assert results[0].filename == EXPORT["filename"]
 
     async def test_uploads_get(self, client, respx_mock):
-        respx_mock.get("/inventory/upload/599632").mock(
-            return_value=respx.MockResponse(200, json=UPLOAD)
-        )
+        respx_mock.get("/inventory/upload/599632").respond(200, json=UPLOAD)
         result = await client.uploads.get(599632)
         assert isinstance(result, Upload)
         assert result.finished_at == datetime(
@@ -555,8 +514,8 @@ class TestUserNamespaceRoundTrip:
         assert result.raw["finished_ts"] == UPLOAD["finished_ts"]
 
     async def test_uploads_list(self, client, respx_mock):
-        respx_mock.get("/inventory/upload").mock(
-            return_value=respx.MockResponse(200, json=_envelope_body("recent_uploads"))
+        respx_mock.get("/inventory/upload").respond(
+            200, json=_envelope_body("recent_uploads")
         )
         results = [item async for item in client.uploads.list()]
         assert len(results) == 1
@@ -572,8 +531,8 @@ class TestPaginationMetadata:
 
     async def test_middle_page(self, client, respx_mock):
         body = {"pagination": PAGINATION_MIDDLE, "releases": [COLLECTION_RELEASE_ITEM]}
-        respx_mock.get("/users/trent_reznor/collection/releases/352665").mock(
-            return_value=respx.MockResponse(200, json=body)
+        respx_mock.get("/users/trent_reznor/collection/releases/352665").respond(
+            200, json=body
         )
         ref = client.users.get("trent_reznor").collection.releases.get(352665)
         page = ref.list()
@@ -596,8 +555,8 @@ class TestPaginationMetadata:
 
     async def test_single_page(self, client, respx_mock):
         body = {"pagination": PAGINATION_SINGLE, "releases": [COLLECTION_RELEASE_ITEM]}
-        respx_mock.get("/users/trent_reznor/collection/releases/352665").mock(
-            return_value=respx.MockResponse(200, json=body)
+        respx_mock.get("/users/trent_reznor/collection/releases/352665").respond(
+            200, json=body
         )
         ref = client.users.get("trent_reznor").collection.releases.get(352665)
         page = ref.list()
@@ -621,16 +580,14 @@ class TestSyncRoundTrip:
     """
 
     def test_release_get(self, sync_client, respx_mock):
-        respx_mock.get("/releases/352665").mock(
-            return_value=respx.MockResponse(200, json=RELEASE)
-        )
+        respx_mock.get("/releases/352665").respond(200, json=RELEASE)
         result = sync_client.releases.get(352665)
         assert result.community.have == 25185
         assert result.title == RELEASE["title"]
 
     def test_master_versions_list(self, sync_client, respx_mock):
-        respx_mock.get("/masters/3719/versions").mock(
-            return_value=respx.MockResponse(200, json=_envelope_body("master_versions"))
+        respx_mock.get("/masters/3719/versions").respond(
+            200, json=_envelope_body("master_versions")
         )
         lazy = sync_client.masters.get(3719)
         results = list(lazy.versions.list())
@@ -639,18 +596,14 @@ class TestSyncRoundTrip:
         assert results[0].stats.community.in_collection == 25185
 
     def test_release_rating_lazy_subresource(self, sync_client, respx_mock):
-        respx_mock.get("/releases/352665/rating").mock(
-            return_value=respx.MockResponse(200, json=COMMUNITY_RATING)
-        )
+        respx_mock.get("/releases/352665/rating").respond(200, json=COMMUNITY_RATING)
         lazy = sync_client.releases.get(352665)
         result = lazy.rating.get()
         assert result.rating.average == 4.62
         assert result.release_id == 352665
 
     def test_fee_get_resolves_on_attribute_access(self, sync_client, respx_mock):
-        respx_mock.get("/marketplace/fee/42.0").mock(
-            return_value=respx.MockResponse(200, json=FEE)
-        )
+        respx_mock.get("/marketplace/fee/42.0").respond(200, json=FEE)
         result = sync_client.marketplace.fee.get(price=42.0)
         assert respx_mock.calls.call_count == 0
         assert result.value == 0.42
