@@ -7,9 +7,10 @@ a 429, updates it too: a cache hit never touches it, and a response without the 
 in place. It is `None` until the first live response.
 
 `on_request` receives exactly one `RequestEvent` per logical request, invoked synchronously before the call returns or
-raises, so the event exists even when the call raises. That holds for every way a request can end once the cache, if
-any, has answered; a `CacheError` from a cache that cannot be opened (see [Caching](caching.md)) ends the call before
-any event. The endings are:
+raises, so the event exists even when the call raises. That holds for every ending listed below. A call ended any other
+way emits none: a `CacheError` from a cache that cannot be opened (see [Caching](caching.md)) ends it before any event,
+and so does a cancellation, a `KeyboardInterrupt` or an exception the SDK does not handle (such as an `HTTPStatusError`
+from an injected client's response hook), unless it is the last ending below. The endings are:
 
 - a cache hit: `source="cache"`, `attempts=0`;
 - a final network response, success or error status: `source="network"`, with its `status_code`;
@@ -22,12 +23,19 @@ any event. The endings are:
   `error="RequestBudgetExhaustedError"`;
 - a retry a request budget refuses (the call raises `RequestBudgetExhaustedError`): `source="network"`, with the
   `status_code` and `ratelimit` of the last attempt (`None` when it ended in a transport failure), `attempts` counting
-  the attempts sent, and `error="RequestBudgetExhaustedError"`.
+  the attempts sent, and `error="RequestBudgetExhaustedError"`;
+- a call inside a [request budget](errors-and-retries.md#request-budgets) ended after its first attempt by a
+  cancellation, a `KeyboardInterrupt` or another exception the SDK does not handle: `source="network"`, with the
+  `status_code` and `ratelimit` of its last attempt if it got a response, `attempts` counting the attempts sent, and
+  `error` naming that exception (`"CancelledError"`, `"KeyboardInterrupt"`, ...). The exception then propagates
+  unchanged. Without a budget such a call emits no event.
 
 Intermediate retried attempts do not emit; the one event carries `attempts`. A cache hit rejected because the entry no
 longer parses (see [Caching](caching.md)) adds no event: the call's event describes how it ended, the network fetch
-that replaced the entry or, inside `cache_only()`, the miss. Exceptions raised by the callback propagate unchanged;
-keep it cheap and never block in it, because the async client calls it from the event loop.
+that replaced the entry or, inside `cache_only()`, the miss. Exceptions raised by the callback propagate unchanged,
+except while it reports a budgeted call ended by a cancellation, a `KeyboardInterrupt` or another exception the SDK does
+not handle, which then propagates instead; keep it cheap and never block in it, because the async client calls it from
+the event loop.
 
 | Field | Meaning |
 |---|---|
@@ -39,7 +47,7 @@ keep it cheap and never block in it, because the async client calls it from the 
 | `attempts` | Network attempts sent for this call, failed ones included, at most `max_retries + 1` (`1` = no retry, `4` = the default limit reached); `0` on a cache hit, a miss or a refused first attempt |
 | `stored` | Whether this call wrote the response to the cache; a body the SDK parses is written only once it has parsed, a read still in flight when the cache was cleared writes nothing, and a store the cache raised on (logged as a warning) counts as nothing written |
 | `ratelimit` | `RateLimit` from the final response; always `None` without a live response |
-| `error` | Class name of the exception the call raises when `status_code` does not account for it (`"DiscogsConnectionError"`, `"CacheMissError"`, `"RequestBudgetExhaustedError"`); `None` otherwise, an error status included |
+| `error` | Class name of the exception the call raises when `status_code` does not account for it (`"DiscogsConnectionError"`, `"CacheMissError"`, `"RequestBudgetExhaustedError"`, or the exception that ended a call inside a request budget the SDK does not handle, such as `"CancelledError"`); `None` otherwise, an error status included |
 
 A minimal pacing loop:
 

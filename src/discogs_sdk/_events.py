@@ -48,14 +48,18 @@ class RateLimit:
 class RequestEvent:
     """One logical request as seen by the client; emitted once per call.
 
-    Every call that reaches the request stage emits exactly one, before it
-    returns or raises: after a cache hit, after the final network response, after
+    Every call that reaches the request stage and ends in one of these ways emits
+    exactly one, before it returns or raises: after a cache hit, after the final network response, after
     the final transport failure (the call then raises ``DiscogsConnectionError``),
     when ``cache_only()`` refuses the request (the call then raises
     ``CacheMissError``) and when a request budget refuses an attempt (the call
-    then raises ``RequestBudgetExhaustedError``). Retried attempts are folded into
-    ``attempts``, and a cache hit rejected because it no longer parses adds no
-    event of its own.
+    then raises ``RequestBudgetExhaustedError``). A call ended any other way, by
+    cancellation, ``KeyboardInterrupt`` or an exception the SDK does not handle
+    (such as ``httpx2.HTTPStatusError`` from an injected client's response hook),
+    emits none, unless a request budget is open and it has spent attempts: it
+    then emits one ``"network"`` event naming that exception in ``error``, so a
+    budget's events account for every attempt it charged. Retried attempts are folded into ``attempts``, and a cache
+    hit rejected because it no longer parses adds no event of its own.
 
     Attributes:
         method: Upper-case HTTP method.
@@ -80,8 +84,10 @@ class RequestEvent:
         error: Class name of the exception the call raises when ``status_code``
             does not account for it (``"DiscogsConnectionError"``,
             ``"CacheMissError"``, ``"RequestBudgetExhaustedError"``, the last even
-            after an error status whose retry was refused); ``None`` otherwise,
-            including for an error status the call raises as itself.
+            after an error status whose retry was refused, or the exception that
+            ended a budgeted call the SDK did not handle, such as
+            ``"CancelledError"``); ``None`` otherwise, including for an error
+            status the call raises as itself.
     """
 
     method: str
