@@ -389,6 +389,26 @@ class TestEmptyModule:
         assert gen.transform("") == gen.HEADER
 
 
+class TestImports:
+    def test_names_and_aliases_are_renamed_in_both_import_forms(self) -> None:
+        result = gen.transform(
+            _source(
+                """
+                import AsyncGenerator as AsyncIterator
+                from discogs_sdk._async.page import AsyncPage as AsyncLazyResource, aclose
+                from typing import Any as AsyncDiscogsFan
+                """
+            )
+        )
+        assert result == _expected(
+            """
+            import Generator as Iterator
+            from discogs_sdk._sync.page import SyncPage as LazyResource, close
+            from typing import Any as AsyncDiscogsFan
+            """
+        )
+
+
 class TestFieldMixinImport:
     # A comment before the docstring or the future imports must not hide them:
     # the generated import goes after both, or the module does not compile.
@@ -587,6 +607,18 @@ class TestFieldMixins:
         assert "_validate" not in base
         assert "model_config" not in base
 
+    def test_base_model_mixin_leaves_out_dunder_methods(self, tree: Path) -> None:
+        # Unlike a proxied model's mixin, the base mixin keeps public names only.
+        common = tree / "models" / "_common.py"
+        common.write_text(
+            common.read_text()
+            + "\n    def __getitem__(self, key: str) -> str:\n        return key\n"
+        )
+        rendered = gen._render_field_mixins()
+        base = rendered.split("class SDKModelFields:")[1].split("class SoloFields")[0]
+        assert "def raw(self) -> Mapping[str, Any]" in base
+        assert "__getitem__" not in base
+
     def test_proxied_model_mixin_leaves_out_private_members(self, tree: Path) -> None:
         # A validator is machinery, and its decorator would import pydantic into
         # the generated module; a dunder method is still part of the surface.
@@ -616,6 +648,21 @@ class TestFieldMixins:
         assert "_clean" not in rendered
         assert "field_validator" not in rendered
         assert "pydantic" not in rendered
+
+    def test_proxied_model_mixin_keeps_class_var_settings(self, tree: Path) -> None:
+        # Only the base mixin leaves out ``ClassVar`` fields.
+        (tree / "models" / "things.py").write_text(
+            _source(
+                """
+                class Solo(SDKModel):
+                    model_config: ClassVar[ConfigDict] = ConfigDict()
+                    title: str
+                """
+            )
+        )
+        solo = gen._render_field_mixins().split("class SoloFields(SDKModelFields):")[1]
+        assert "model_config: ClassVar[ConfigDict]" in solo
+        assert "title: str" in solo
 
     def test_annotation_names_are_imported_from_where_models_import_them(
         self, tree: Path

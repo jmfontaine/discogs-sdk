@@ -365,22 +365,29 @@ def _referenced_names(declaration: str) -> set[str]:
     }
 
 
+def _member(declaration: str) -> tuple[str, bool] | None:
+    """Return a rendered member's name and whether it is a ``ClassVar`` field.
+
+    Return None for anything but a named field or a method.
+    """
+    node = ast.parse(declaration).body[0]
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        return node.target.id, ast.unparse(node.annotation).startswith("ClassVar")
+    if isinstance(node, ast.FunctionDef):
+        return node.name, False
+    return None
+
+
 def _is_public_member(declaration: str) -> bool:
     """Whether a rendered base-model member is part of the consumer surface.
 
     Private names (validators, the ``_raw`` slot) and ``ClassVar`` settings such
     as ``model_config`` are pydantic machinery, not data a consumer reads.
     """
-    node = ast.parse(declaration).body[0]
-    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-        name = node.target.id
-        if ast.unparse(node.annotation).startswith("ClassVar"):
-            return False
-    elif isinstance(node, ast.FunctionDef):
-        name = node.name
-    else:
+    if (member := _member(declaration)) is None:
         return False
-    return not name.startswith("_")
+    name, is_class_var = member
+    return not is_class_var and not name.startswith("_")
 
 
 def _is_private_member(declaration: str) -> bool:
@@ -388,13 +395,9 @@ def _is_private_member(declaration: str) -> bool:
 
     Dunder methods (``__getitem__``) are part of the consumer surface.
     """
-    node = ast.parse(declaration).body[0]
-    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-        name = node.target.id
-    elif isinstance(node, ast.FunctionDef):
-        name = node.name
-    else:
+    if (member := _member(declaration)) is None:
         return False
+    name, _ = member
     return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
 
 
@@ -560,9 +563,8 @@ class AsyncToSyncTransformer(ast.NodeTransformer):
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> ast.FunctionDef:
         self.generic_visit(node)
-        new_name = NAME_MAP.get(node.name, node.name)
         new_node = ast.FunctionDef(
-            name=new_name,
+            name=NAME_MAP.get(node.name, node.name),
             args=node.args,
             body=node.body,
             decorator_list=node.decorator_list,
@@ -582,9 +584,7 @@ class AsyncToSyncTransformer(ast.NodeTransformer):
 
     def visit_Attribute(self, node: ast.Attribute) -> ast.Attribute:
         self.generic_visit(node)
-        new_attr = NAME_MAP.get(node.attr, node.attr)
-        if new_attr != node.attr:
-            node.attr = new_attr
+        node.attr = NAME_MAP.get(node.attr, node.attr)
         return node
 
     def visit_Await(self, node: ast.Await) -> ast.AST:
@@ -593,9 +593,7 @@ class AsyncToSyncTransformer(ast.NodeTransformer):
 
     def visit_ClassDef(self, node: ast.ClassDef) -> ast.ClassDef:
         self.generic_visit(node)
-        new_name = NAME_MAP.get(node.name, node.name)
-        if new_name != node.name:
-            node.name = new_name
+        node.name = NAME_MAP.get(node.name, node.name)
         # A sync proxy resolves on attribute access, so it exposes the model's
         # fields directly. Mix in their declarations; the async proxy must not,
         # because its data is only reachable after an explicit await.
@@ -616,9 +614,7 @@ class AsyncToSyncTransformer(ast.NodeTransformer):
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.FunctionDef:
         self.generic_visit(node)
-        new_name = NAME_MAP.get(node.name, node.name)
-        if new_name != node.name:
-            node.name = new_name
+        node.name = NAME_MAP.get(node.name, node.name)
         return node
 
     def visit_If(self, node: ast.If) -> ast.AST | list[ast.AST]:
@@ -653,26 +649,22 @@ class AsyncToSyncTransformer(ast.NodeTransformer):
         self.generic_visit(node)
         return node
 
-    def visit_Import(self, node: ast.Import) -> ast.Import:
-        for alias in node.names:
-            alias.name = NAME_MAP.get(alias.name, alias.name)
-            if alias.asname:
-                alias.asname = NAME_MAP.get(alias.asname, alias.asname)
+    def visit_alias(self, node: ast.alias) -> ast.alias:
+        # The imported names of both import forms; visit_ImportFrom rewrites the
+        # module path of a ``from`` import.
+        node.name = NAME_MAP.get(node.name, node.name)
+        if node.asname:
+            node.asname = NAME_MAP.get(node.asname, node.asname)
         return node
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.ImportFrom:
         if node.module:
             node.module = node.module.replace("discogs_sdk._async", "discogs_sdk._sync")
-        for alias in node.names:
-            alias.name = NAME_MAP.get(alias.name, alias.name)
-            if alias.asname:
-                alias.asname = NAME_MAP.get(alias.asname, alias.asname)
+        self.generic_visit(node)
         return node
 
     def visit_Name(self, node: ast.Name) -> ast.Name:
-        new_id = NAME_MAP.get(node.id, node.id)
-        if new_id != node.id:
-            node.id = new_id
+        node.id = NAME_MAP.get(node.id, node.id)
         return node
 
 
