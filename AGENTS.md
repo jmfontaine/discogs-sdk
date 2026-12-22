@@ -185,8 +185,10 @@ How to run the tests is in [CONTRIBUTING.md](CONTRIBUTING.md#testing). The invar
   - **Folder sweep:** stop before the first deletion if an exact-name folder holds such a release, or lists a copy
     without an `instance_id`
   - **Wantlist:** add the want only after a page-by-page scan proves it absent. Stop before any write if the want is
-    there untagged, if the listing reports no count, or if the scan misses the want and any count, page number, page
-    size or next link is missing or inconsistent. A tagged want is reclaimed even when the pages disagree
+    there untagged, if the listing reports no count, or if the scan does not find the want and is incomplete: a page's
+    number, size, count or page total is missing, inconsistent or, for the size, not positive; a page lists more wants
+    than its size; a next link is absent before the last page or present on it; or the distinct wants listed do not
+    match the count. A tagged want is reclaimed even when the pages disagree
 - To stub `eventually()`, patch the `time` name in `tests/integration/conftest.py`, as the autouse fixture in
   `tests/test_integration_safety.py` does, never `time.sleep` by dotted path, which replaces it process-wide
 
