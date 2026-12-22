@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from discogs_sdk._base_client import path_segment
+from discogs_sdk._base_client import omit_falsy, path_segment
 from discogs_sdk._sync._lazy import LazyResource
 from discogs_sdk._sync._paginator import SyncPage
 from discogs_sdk._sync._resource import SyncAPIResource, UserScopedResource
@@ -17,7 +17,7 @@ class UserLists(UserScopedResource):
     def list(
         self, *, page: int | None = None, per_page: int | None = None
     ) -> SyncPage[ListSummary]:
-        params = {k: v for k, v in {"page": page, "per_page": per_page}.items() if v}
+        params = omit_falsy(page=page, per_page=per_page)
         return SyncPage(
             client=self._client,
             items_key="lists",

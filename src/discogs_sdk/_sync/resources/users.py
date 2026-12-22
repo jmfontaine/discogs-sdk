@@ -6,7 +6,7 @@ from __future__ import annotations
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from discogs_sdk._base_client import path_segment
+from discogs_sdk._base_client import omit_falsy, omit_none, path_segment
 from discogs_sdk._sync._lazy import LazyResource
 from discogs_sdk._sync._paginator import SyncPage
 from discogs_sdk._sync._resource import SyncAPIResource, UserScopedResource
@@ -39,17 +39,13 @@ class UserUpdate(UserScopedResource):
         Only the fields you pass are sent, so omitting one leaves it untouched.
         Passing an empty string clears that field.
         """
-        body = {
-            k: v
-            for k, v in {
-                "name": name,
-                "home_page": home_page,
-                "location": location,
-                "profile": profile,
-                "curr_abbr": curr_abbr,
-            }.items()
-            if v is not None
-        }
+        body = omit_none(
+            name=name,
+            home_page=home_page,
+            location=location,
+            profile=profile,
+            curr_abbr=curr_abbr,
+        )
         response = self._post(f"/users/{path_segment(self._username)}", json=body)
         return self._parse_response(response, User)
 
@@ -58,7 +54,7 @@ class UserSubmissionArtists(UserScopedResource):
     def list(
         self, *, page: int | None = None, per_page: int | None = None
     ) -> SyncPage[Artist]:
-        params = {k: v for k, v in {"page": page, "per_page": per_page}.items() if v}
+        params = omit_falsy(page=page, per_page=per_page)
         return SyncPage(
             client=self._client,
             items_path=["submissions", "artists"],
@@ -72,7 +68,7 @@ class UserSubmissionLabels(UserScopedResource):
     def list(
         self, *, page: int | None = None, per_page: int | None = None
     ) -> SyncPage[Label]:
-        params = {k: v for k, v in {"page": page, "per_page": per_page}.items() if v}
+        params = omit_falsy(page=page, per_page=per_page)
         return SyncPage(
             client=self._client,
             items_path=["submissions", "labels"],
@@ -86,7 +82,7 @@ class UserSubmissions(UserScopedResource):
     def list(
         self, *, page: int | None = None, per_page: int | None = None
     ) -> SyncPage[Release]:
-        params = {k: v for k, v in {"page": page, "per_page": per_page}.items() if v}
+        params = omit_falsy(page=page, per_page=per_page)
         return SyncPage(
             client=self._client,
             items_path=["submissions", "releases"],
@@ -113,16 +109,9 @@ class UserContributions(UserScopedResource):
         page: int | None = None,
         per_page: int | None = None,
     ) -> SyncPage[Release]:
-        params = {
-            k: v
-            for k, v in {
-                "sort": sort,
-                "sort_order": sort_order,
-                "page": page,
-                "per_page": per_page,
-            }.items()
-            if v
-        }
+        params = omit_falsy(
+            sort=sort, sort_order=sort_order, page=page, per_page=per_page
+        )
         return SyncPage(
             client=self._client,
             items_key="contributions",
@@ -142,17 +131,13 @@ class UserInventory(UserScopedResource):
         page: int | None = None,
         per_page: int | None = None,
     ) -> SyncPage[Listing]:
-        params = {
-            k: v
-            for k, v in {
-                "sort": sort,
-                "sort_order": sort_order,
-                "status": status,
-                "page": page,
-                "per_page": per_page,
-            }.items()
-            if v
-        }
+        params = omit_falsy(
+            sort=sort,
+            sort_order=sort_order,
+            status=status,
+            page=page,
+            per_page=per_page,
+        )
         return SyncPage(
             client=self._client,
             items_key="listings",
