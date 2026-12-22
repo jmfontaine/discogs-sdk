@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from unittest.mock import patch
 
+import httpx2
 import pytest
 import respx
 
@@ -175,6 +177,44 @@ class TestWindow:
         _ = client.releases.get(352665).title
 
         assert clock.sleeps == [waited]
+        assert route.call_count == 2
+
+    @pytest.mark.parametrize("budgeted", [False, True])
+    @pytest.mark.parametrize(
+        ("status", "headers", "waits"),
+        [
+            (429, {}, [60.0]),
+            (429, {"Retry-After": "7"}, [7.0]),
+            (503, SPENT, [60.0]),
+            (404, LEFT, []),
+        ],
+    )
+    def test_hook_error_still_updates_quota(
+        self, respx_mock, clock, budgeted, status, headers, waits
+    ):
+        def check(response: httpx2.Response) -> None:
+            response.raise_for_status()
+
+        route = respx_mock.get("/releases/352665").mock(
+            side_effect=[respx.MockResponse(status, headers=headers), _ok()]
+        )
+        with httpx2.Client(event_hooks={"response": [check]}) as http:
+            client = Discogs(token="test", http_client=http, pace_requests=True)
+            with (
+                client.request_budget(1) if budgeted else nullcontext(),
+                pytest.raises(httpx2.HTTPStatusError) as error,
+            ):
+                _ = client.releases.get(352665).title
+            assert error.value.response.status_code == status
+            assert clock.sleeps == []
+            if "X-Discogs-Ratelimit-Remaining" in headers:
+                assert client.ratelimit is not None
+                assert client.ratelimit.remaining == int(
+                    headers["X-Discogs-Ratelimit-Remaining"]
+                )
+            _ = client.releases.get(352665).title
+
+        assert clock.sleeps == waits
         assert route.call_count == 2
 
 

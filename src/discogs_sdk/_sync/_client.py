@@ -491,6 +491,15 @@ class Discogs(BaseClient):
                 in_flight = True
                 try:
                     response = self._http_client.send(request, **send_kwargs)
+                except httpx2.HTTPStatusError as exc:
+                    # A response hook rejected a live response. Its quota still
+                    # applies to the next send, even outside a request budget.
+                    in_flight = False
+                    last_elapsed_ms = (time.monotonic() - t0) * 1000
+                    last_url = str(exc.request.url)
+                    last_status = exc.response.status_code
+                    last_ratelimit = self._record_ratelimit(exc.response)
+                    raise
                 except httpx2.RequestError as exc:
                     in_flight = False
                     elapsed_ms = (time.monotonic() - t0) * 1000
@@ -540,7 +549,6 @@ class Discogs(BaseClient):
                 in_flight = False
                 elapsed_ms = (time.monotonic() - t0) * 1000
                 ratelimit = self._record_ratelimit(response)
-                self._note_allowance(response)
                 last_url = str(response.request.url)
                 last_status = response.status_code
                 last_elapsed_ms = elapsed_ms
@@ -698,12 +706,6 @@ class Discogs(BaseClient):
             if attempts and (not observed) and open_budgets(self._budget_key):
                 if in_flight:
                     last_elapsed_ms = (time.monotonic() - t0) * 1000
-                    if isinstance(exc, httpx2.HTTPStatusError):
-                        # A response hook of an injected client refused the
-                        # response, which still describes the attempt.
-                        last_url = str(exc.request.url)
-                        last_status = exc.response.status_code
-                        last_ratelimit = self._record_ratelimit(exc.response)
                 try:
                     self._observe(
                         RequestEvent(
