@@ -26,7 +26,10 @@ def load_script(
     ``register`` puts the module in ``sys.modules`` under ``name`` before it
     executes, replacing any module already there. A script needs it when it
     defines dataclasses, which look their module up there while decorating, or
-    when another script imports it by name.
+    when a script the same test module loads imports it by name, as
+    ``check_endpoint_coverage`` imports ``generate_endpoints``. An import from a
+    script the test does not load, such as ``check_distributions`` importing
+    ``generate_skill_refs``, does not count.
 
     ``reuse``, which needs ``register``, returns the module already registered
     under ``name`` instead of loading a new one, so every caller that reuses it
