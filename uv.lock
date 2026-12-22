@@ -252,6 +252,9 @@ test = [
     { name = "respx" },
     { name = "ty" },
 ]
+type-check = [
+    { name = "ty" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -279,6 +282,7 @@ test = [
     { name = "respx", specifier = ">=0.22" },
     { name = "ty", specifier = ">=0.0.100" },
 ]
+type-check = [{ name = "ty", specifier = ">=0.0.100" }]
 
 [[package]]
 name = "distlib"
