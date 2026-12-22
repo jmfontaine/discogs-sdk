@@ -117,10 +117,10 @@ print(f"{budget.used} sent, {budget.remaining} left")
   refused then.
 - **Counting.** `budget.used` and `budget.remaining` change as attempts are charged, just before each is sent. Each
   call still emits one request event: once every call drawing from the budget has finished, including tasks that
-  outlive the block, the `attempts` of their events add up to `used`. That includes a call cancelled, interrupted or
-  stopped by an exception the SDK does not handle after its first attempt; one ended that way before its first attempt
-  spends nothing and emits no event. [Observability](observability.md) describes the event's fields and how it reports
-  an interrupted call.
+  outlive the block, the `attempts` of their events add up to `used`. That holds even when a cancellation, an
+  interruption or an exception the SDK does not handle ends a call early. If the call had already sent an attempt, its
+  event counts every attempt it sent; if it had not, the call spends nothing and emits no event.
+  [Observability](observability.md) describes the event's fields and how it reports an interrupted call.
 - **What a budget cannot see.** It counts the attempts the SDK makes. An injected `http_client` whose transport
   retries a connection or whose own authentication answers a challenge with a second request can send more within
   one attempt (see [Custom HTTP clients](http-clients.md)).
