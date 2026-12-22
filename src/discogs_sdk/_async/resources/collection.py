@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from discogs_sdk._async._lazy import AsyncLazyResource
 from discogs_sdk._async._paginator import AsyncPage
 from discogs_sdk._async._resource import AsyncAPIResource, UserScopedResource
-from discogs_sdk._base_client import path_segment
+from discogs_sdk._base_client import omit_falsy, omit_none, path_segment
 from discogs_sdk.models.collection import (
     CollectionField,
     CollectionFolder,
@@ -113,11 +113,7 @@ class CollectionInstances(AsyncAPIResource):
 
         Only the fields you pass are sent, so omitting one leaves it untouched.
         """
-        body = {
-            k: v
-            for k, v in {"folder_id": folder_id, "rating": rating}.items()
-            if v is not None
-        }
+        body = omit_none(folder_id=folder_id, rating=rating)
         await self._post(f"{self._base_path()}/{path_segment(instance_id)}", json=body)
 
 
@@ -166,16 +162,9 @@ class FolderReleases(AsyncAPIResource):
         page: int | None = None,
         per_page: int | None = None,
     ) -> AsyncPage[CollectionItem]:
-        params = {
-            k: v
-            for k, v in {
-                "sort": sort,
-                "sort_order": sort_order,
-                "page": page,
-                "per_page": per_page,
-            }.items()
-            if v
-        }
+        params = omit_falsy(
+            sort=sort, sort_order=sort_order, page=page, per_page=per_page
+        )
         return AsyncPage(
             client=self._client,
             items_key="releases",
@@ -259,7 +248,7 @@ class CollectionReleaseRef:
         page: int | None = None,
         per_page: int | None = None,
     ) -> AsyncPage[CollectionItem]:
-        params = {k: v for k, v in {"page": page, "per_page": per_page}.items() if v}
+        params = omit_falsy(page=page, per_page=per_page)
         return AsyncPage(
             client=self._client,
             items_key="releases",

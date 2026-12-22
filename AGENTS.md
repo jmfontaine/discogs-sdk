@@ -87,6 +87,8 @@ Resources inherit from `AsyncAPIResource` (or `SyncAPIResource`), which provides
 
 API conventions: `.get(id)` for fetch, `.list()` for paginated lists, `.create()` for POST/PUT, `.update()` for POST, `.delete()` for DELETE.
 
+Build optional query parameters and body fields with `omit_falsy()` or `omit_none()` (`_base_client.py`), which keep the order of their keyword arguments. Most list filters (`page`, `per_page`, `sort` and the like) use `omit_falsy()`, so `0` and `""` are left out and the existing defaults apply. Writes, search and the order list (where `archived=False` is a real value) use `omit_none()`, so `False`, `0` and an empty string are sent. Keep each call site's rule when changing it, and keep required fields outside both.
+
 Every caller-supplied value in a request path, `int` ids included, goes through `path_segment()` (`_base_client.py`), which percent-encodes it with `safe=""` and rejects the empty string, `"."` and `".."`. Store the raw identifier on resources and proxies and encode where the path is built, so a chained sub-resource encodes it exactly once.
 
 ### Cache Invalidation

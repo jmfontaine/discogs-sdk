@@ -9,6 +9,7 @@ from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, date, datetime, time
 from typing import TYPE_CHECKING, Any
 
+from discogs_sdk._base_client import omit_none
 from discogs_sdk._budget import RequestBudget, budget_scope, open_budgets
 from discogs_sdk._exceptions import DiscogsError, RequestBudgetExhaustedError
 from discogs_sdk._helpers_types import ReleaseBoundary, ReleasesAddedSince
@@ -118,7 +119,7 @@ async def releases_added_since(
             f"releases_added_since() sets {', '.join(owned)} itself; "
             "remove it from the search parameters"
         )
-    params = {k: v for k, v in search_params.items() if v is not None}
+    params = omit_none(**search_params)
     params.update(type="release", sort="date_added", sort_order="desc")
 
     found: list[Release] = []

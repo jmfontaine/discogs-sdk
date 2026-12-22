@@ -184,6 +184,24 @@ def path_segment(value: str | float) -> str:
     return segment
 
 
+def omit_falsy(**fields: Any) -> dict[str, Any]:
+    """*fields* without the falsy values, in the order given.
+
+    For list filters where ``0``, ``""`` and ``False`` mean "not set": dropping
+    ``page=0`` or ``sort=""`` leaves the default in place.
+    """
+    return {key: value for key, value in fields.items() if value}
+
+
+def omit_none(**fields: Any) -> dict[str, Any]:
+    """*fields* without the ``None`` values, in the order given.
+
+    For requests where ``False``, ``0`` and ``""`` are values to send, such as
+    an empty string that clears a field.
+    """
+    return {key: value for key, value in fields.items() if value is not None}
+
+
 _Shape = TypeVar("_Shape")
 
 # How a decoded JSON value is named in a malformed-body message.

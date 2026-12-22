@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from discogs_sdk._async._paginator import AsyncPage
 from discogs_sdk._async._resource import UserScopedResource
-from discogs_sdk._base_client import path_segment
+from discogs_sdk._base_client import omit_falsy, omit_none, path_segment
 from discogs_sdk.models.wantlist import Want
 
 
@@ -13,7 +13,7 @@ class Wantlist(UserScopedResource):
         page: int | None = None,
         per_page: int | None = None,
     ) -> AsyncPage[Want]:
-        params = {k: v for k, v in {"page": page, "per_page": per_page}.items() if v}
+        params = omit_falsy(page=page, per_page=per_page)
         return AsyncPage(
             client=self._client,
             path=f"/users/{path_segment(self._username)}/wants",
@@ -47,9 +47,7 @@ class Wantlist(UserScopedResource):
 
         Only the fields you pass are sent, so omitting one leaves it untouched.
         """
-        body = {
-            k: v for k, v in {"notes": notes, "rating": rating}.items() if v is not None
-        }
+        body = omit_none(notes=notes, rating=rating)
         response = await self._post(self._want_path(release_id), json=body)
         return self._parse_response(response, Want)
 

@@ -16,6 +16,8 @@ from discogs_sdk._base_client import (
     BaseClient,
     build_oauth_header,
     maybe_raise,
+    omit_falsy,
+    omit_none,
     path_segment,
     raise_for_response,
 )
@@ -41,6 +43,25 @@ class TestPathSegment:
     )
     def test_other_values_are_encoded(self, value, expected):
         assert path_segment(value) == expected
+
+
+class TestOmitFields:
+    def test_omit_falsy_drops_every_falsy_value_and_keeps_order(self):
+        fields = omit_falsy(
+            sort="", page=0, per_page=None, archived=False, status="New", q="x"
+        )
+        assert list(fields.items()) == [("status", "New"), ("q", "x")]
+
+    def test_omit_none_keeps_other_falsy_values_and_order(self):
+        fields = omit_none(
+            comments="", allow_offers=False, shipping=0, rating=None, notes="n"
+        )
+        assert list(fields.items()) == [
+            ("comments", ""),
+            ("allow_offers", False),
+            ("shipping", 0),
+            ("notes", "n"),
+        ]
 
 
 class TestBuildUrl:

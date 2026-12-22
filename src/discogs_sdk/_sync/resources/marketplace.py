@@ -6,7 +6,7 @@ from __future__ import annotations
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from discogs_sdk._base_client import path_segment
+from discogs_sdk._base_client import omit_falsy, omit_none, path_segment
 from discogs_sdk._sync._lazy import LazyResource
 from discogs_sdk._sync._paginator import SyncPage
 from discogs_sdk._sync._resource import SyncAPIResource
@@ -34,7 +34,7 @@ class OrderMessages(SyncAPIResource):
     def list(
         self, *, page: int | None = None, per_page: int | None = None
     ) -> SyncPage[OrderMessage]:
-        params = {k: v for k, v in {"page": page, "per_page": per_page}.items() if v}
+        params = omit_falsy(page=page, per_page=per_page)
         return SyncPage(
             client=self._client,
             items_key="messages",
@@ -46,11 +46,7 @@ class OrderMessages(SyncAPIResource):
     def create(
         self, *, message: str | None = None, status: str | None = None
     ) -> OrderMessage:
-        body = {
-            k: v
-            for k, v in {"message": message, "status": status}.items()
-            if v is not None
-        }
+        body = omit_none(message=message, status=status)
         response = self._post(
             f"/marketplace/orders/{path_segment(self._order_id)}/messages", json=body
         )
@@ -93,20 +89,16 @@ class MarketplaceOrders(SyncAPIResource):
         as supplied. *archived* selects one archived state; omitting it returns
         both, so ``archived=False`` is kept rather than filtered out as falsy.
         """
-        params = {
-            k: v
-            for k, v in {
-                "status": status,
-                "created_after": created_after,
-                "created_before": created_before,
-                "archived": archived,
-                "sort": sort,
-                "sort_order": sort_order,
-                "page": page,
-                "per_page": per_page,
-            }.items()
-            if v is not None
-        }
+        params = omit_none(
+            status=status,
+            created_after=created_after,
+            created_before=created_before,
+            archived=archived,
+            sort=sort,
+            sort_order=sort_order,
+            page=page,
+            per_page=per_page,
+        )
         return SyncPage(
             client=self._client,
             items_key="orders",
@@ -130,15 +122,11 @@ class MarketplaceOrders(SyncAPIResource):
         Setting *shipping* invoices the buyer and moves the order to
         ``Invoice Sent``, which is why Discogs rejects it together with *status*.
         """
-        body = {
-            k: v
-            for k, v in {
-                "status": status,
-                "shipping": shipping,
-                "tracking": None if tracking is None else dict(tracking),
-            }.items()
-            if v is not None
-        }
+        body = omit_none(
+            status=status,
+            shipping=shipping,
+            tracking=None if tracking is None else dict(tracking),
+        )
         response = self._post(
             f"/marketplace/orders/{path_segment(order_id)}", json=body
         )
@@ -189,19 +177,15 @@ class MarketplaceListings(SyncAPIResource):
             "condition": condition,
             "price": price,
             "status": status,
-            **{
-                k: v
-                for k, v in {
-                    "sleeve_condition": sleeve_condition,
-                    "comments": comments,
-                    "allow_offers": allow_offers,
-                    "external_id": external_id,
-                    "location": location,
-                    "weight": weight,
-                    "format_quantity": format_quantity,
-                }.items()
-                if v is not None
-            },
+            **omit_none(
+                sleeve_condition=sleeve_condition,
+                comments=comments,
+                allow_offers=allow_offers,
+                external_id=external_id,
+                location=location,
+                weight=weight,
+                format_quantity=format_quantity,
+            ),
         }
         response = self._post("/marketplace/listings", json=body)
         return self._parse_response(response, ListingCreated)
@@ -229,23 +213,19 @@ class MarketplaceListings(SyncAPIResource):
         marks *release_id*, *condition*, *price* and *status* as required on this
         endpoint too; the SDK does not enforce that.
         """
-        body = {
-            k: v
-            for k, v in {
-                "release_id": release_id,
-                "condition": condition,
-                "price": price,
-                "status": status,
-                "sleeve_condition": sleeve_condition,
-                "comments": comments,
-                "allow_offers": allow_offers,
-                "external_id": external_id,
-                "location": location,
-                "weight": weight,
-                "format_quantity": format_quantity,
-            }.items()
-            if v is not None
-        }
+        body = omit_none(
+            release_id=release_id,
+            condition=condition,
+            price=price,
+            status=status,
+            sleeve_condition=sleeve_condition,
+            comments=comments,
+            allow_offers=allow_offers,
+            external_id=external_id,
+            location=location,
+            weight=weight,
+            format_quantity=format_quantity,
+        )
         self._post(f"/marketplace/listings/{path_segment(listing_id)}", json=body)
 
     def delete(self, listing_id: int) -> None:

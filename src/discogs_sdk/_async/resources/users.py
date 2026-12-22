@@ -9,7 +9,7 @@ from discogs_sdk._async._resource import AsyncAPIResource, UserScopedResource
 from discogs_sdk._async.resources.collection import Collection
 from discogs_sdk._async.resources.lists import UserLists
 from discogs_sdk._async.resources.wantlist import Wantlist
-from discogs_sdk._base_client import path_segment
+from discogs_sdk._base_client import omit_falsy, omit_none, path_segment
 from discogs_sdk.models.artist import Artist
 from discogs_sdk.models.label import Label
 from discogs_sdk.models.marketplace import Listing
@@ -35,17 +35,13 @@ class UserUpdate(UserScopedResource):
         Only the fields you pass are sent, so omitting one leaves it untouched.
         Passing an empty string clears that field.
         """
-        body = {
-            k: v
-            for k, v in {
-                "name": name,
-                "home_page": home_page,
-                "location": location,
-                "profile": profile,
-                "curr_abbr": curr_abbr,
-            }.items()
-            if v is not None
-        }
+        body = omit_none(
+            name=name,
+            home_page=home_page,
+            location=location,
+            profile=profile,
+            curr_abbr=curr_abbr,
+        )
         response = await self._post(f"/users/{path_segment(self._username)}", json=body)
         return self._parse_response(response, User)
 
@@ -57,7 +53,7 @@ class UserSubmissionArtists(UserScopedResource):
         page: int | None = None,
         per_page: int | None = None,
     ) -> AsyncPage[Artist]:
-        params = {k: v for k, v in {"page": page, "per_page": per_page}.items() if v}
+        params = omit_falsy(page=page, per_page=per_page)
         return AsyncPage(
             client=self._client,
             items_path=["submissions", "artists"],
@@ -74,7 +70,7 @@ class UserSubmissionLabels(UserScopedResource):
         page: int | None = None,
         per_page: int | None = None,
     ) -> AsyncPage[Label]:
-        params = {k: v for k, v in {"page": page, "per_page": per_page}.items() if v}
+        params = omit_falsy(page=page, per_page=per_page)
         return AsyncPage(
             client=self._client,
             items_path=["submissions", "labels"],
@@ -91,7 +87,7 @@ class UserSubmissions(UserScopedResource):
         page: int | None = None,
         per_page: int | None = None,
     ) -> AsyncPage[Release]:
-        params = {k: v for k, v in {"page": page, "per_page": per_page}.items() if v}
+        params = omit_falsy(page=page, per_page=per_page)
         return AsyncPage(
             client=self._client,
             items_path=["submissions", "releases"],
@@ -118,16 +114,9 @@ class UserContributions(UserScopedResource):
         page: int | None = None,
         per_page: int | None = None,
     ) -> AsyncPage[Release]:
-        params = {
-            k: v
-            for k, v in {
-                "sort": sort,
-                "sort_order": sort_order,
-                "page": page,
-                "per_page": per_page,
-            }.items()
-            if v
-        }
+        params = omit_falsy(
+            sort=sort, sort_order=sort_order, page=page, per_page=per_page
+        )
         return AsyncPage(
             client=self._client,
             items_key="contributions",
@@ -147,17 +136,13 @@ class UserInventory(UserScopedResource):
         page: int | None = None,
         per_page: int | None = None,
     ) -> AsyncPage[Listing]:
-        params = {
-            k: v
-            for k, v in {
-                "sort": sort,
-                "sort_order": sort_order,
-                "status": status,
-                "page": page,
-                "per_page": per_page,
-            }.items()
-            if v
-        }
+        params = omit_falsy(
+            sort=sort,
+            sort_order=sort_order,
+            status=status,
+            page=page,
+            per_page=per_page,
+        )
         return AsyncPage(
             client=self._client,
             items_key="listings",

@@ -3,7 +3,7 @@ from __future__ import annotations
 from discogs_sdk._async._lazy import AsyncLazyResource
 from discogs_sdk._async._paginator import AsyncPage
 from discogs_sdk._async._resource import AsyncAPIResource, UserScopedResource
-from discogs_sdk._base_client import path_segment
+from discogs_sdk._base_client import omit_falsy, path_segment
 from discogs_sdk.models.list_ import List_, ListSummary
 
 
@@ -16,7 +16,7 @@ class UserLists(UserScopedResource):
         page: int | None = None,
         per_page: int | None = None,
     ) -> AsyncPage[ListSummary]:
-        params = {k: v for k, v in {"page": page, "per_page": per_page}.items() if v}
+        params = omit_falsy(page=page, per_page=per_page)
         return AsyncPage(
             client=self._client,
             items_key="lists",

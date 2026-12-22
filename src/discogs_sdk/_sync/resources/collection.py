@@ -7,7 +7,7 @@ import builtins
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from discogs_sdk._base_client import path_segment
+from discogs_sdk._base_client import omit_falsy, omit_none, path_segment
 from discogs_sdk._sync._lazy import LazyResource
 from discogs_sdk._sync._paginator import SyncPage
 from discogs_sdk._sync._resource import SyncAPIResource, UserScopedResource
@@ -108,11 +108,7 @@ class CollectionInstances(SyncAPIResource):
 
         Only the fields you pass are sent, so omitting one leaves it untouched.
         """
-        body = {
-            k: v
-            for k, v in {"folder_id": folder_id, "rating": rating}.items()
-            if v is not None
-        }
+        body = omit_none(folder_id=folder_id, rating=rating)
         self._post(f"{self._base_path()}/{path_segment(instance_id)}", json=body)
 
 
@@ -158,16 +154,9 @@ class FolderReleases(SyncAPIResource):
         page: int | None = None,
         per_page: int | None = None,
     ) -> SyncPage[CollectionItem]:
-        params = {
-            k: v
-            for k, v in {
-                "sort": sort,
-                "sort_order": sort_order,
-                "page": page,
-                "per_page": per_page,
-            }.items()
-            if v
-        }
+        params = omit_falsy(
+            sort=sort, sort_order=sort_order, page=page, per_page=per_page
+        )
         return SyncPage(
             client=self._client,
             items_key="releases",
@@ -247,7 +236,7 @@ class CollectionReleaseRef:
     def list(
         self, *, page: int | None = None, per_page: int | None = None
     ) -> SyncPage[CollectionItem]:
-        params = {k: v for k, v in {"page": page, "per_page": per_page}.items() if v}
+        params = omit_falsy(page=page, per_page=per_page)
         return SyncPage(
             client=self._client,
             items_key="releases",

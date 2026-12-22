@@ -6,7 +6,7 @@ from __future__ import annotations
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from discogs_sdk._base_client import path_segment
+from discogs_sdk._base_client import omit_falsy, path_segment
 from discogs_sdk._sync._lazy import LazyResource
 from discogs_sdk._sync._paginator import SyncPage
 from discogs_sdk._sync._resource import SyncAPIResource
@@ -34,20 +34,16 @@ class MasterVersions(SyncAPIResource):
         page: int | None = None,
         per_page: int | None = None,
     ) -> SyncPage[MasterVersion]:
-        params = {
-            k: v
-            for k, v in {
-                "format": format,
-                "label": label,
-                "released": released,
-                "country": country,
-                "sort": sort,
-                "sort_order": sort_order,
-                "page": page,
-                "per_page": per_page,
-            }.items()
-            if v
-        }
+        params = omit_falsy(
+            format=format,
+            label=label,
+            released=released,
+            country=country,
+            sort=sort,
+            sort_order=sort_order,
+            page=page,
+            per_page=per_page,
+        )
         return SyncPage(
             client=self._client,
             items_key="versions",
