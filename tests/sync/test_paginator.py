@@ -1202,3 +1202,72 @@ class TestNextLinkCycle:
             RELEASES_PAGE_2,
             FIRST_PAGE,
         ]
+
+
+def _last(urls: dict) -> dict:
+    """Page 2 of ``_releases``, with *urls* as its links."""
+    body = _one(2, 2, None)
+    body["pagination"]["urls"] = urls
+    return body
+
+
+class TestEndOfListing:
+    """Iteration ends only once a fetched page offers no usable next link."""
+
+    @pytest.mark.parametrize(
+        "urls",
+        [
+            pytest.param({}, id="absent"),
+            pytest.param({"next": None}, id="null"),
+            pytest.param({"next": ""}, id="empty"),
+        ],
+    )
+    def test_last_page_without_a_next_link_stays_exhausted(
+        self, client, respx_mock, urls
+    ):
+        route = _serve(
+            respx_mock, "/releases", [_one(1, 1, RELEASES_PAGE_2), _last(urls)]
+        )
+        page = _releases(client)
+
+        assert [item.id for item in page] == [1, 2]
+        for _ in range(2):
+            with pytest.raises(StopIteration):
+                next(page)
+
+        assert page.page == 2
+        assert page.next_url == urls.get("next")
+        assert [str(call.request.url) for call in route.calls] == [
+            FIRST_PAGE,
+            RELEASES_PAGE_2,
+        ]
+
+    def test_empty_first_page_with_a_next_link_is_followed(self, client, respx_mock):
+        route = _serve(
+            respx_mock,
+            "/releases",
+            [_one(None, 1, RELEASES_PAGE_2), _one(2, 2, None)],
+        )
+        page = _releases(client)
+
+        assert [item.id for item in page] == [2]
+        with pytest.raises(StopIteration):
+            next(page)
+
+        assert [str(call.request.url) for call in route.calls] == [
+            FIRST_PAGE,
+            RELEASES_PAGE_2,
+        ]
+
+    def test_empty_first_page_without_a_next_link_is_not_requested_again(
+        self, client, respx_mock
+    ):
+        route = _serve(respx_mock, "/releases", [_one(None, 1, None)])
+        page = _releases(client)
+
+        for _ in range(2):
+            with pytest.raises(StopIteration):
+                next(page)
+
+        assert page.page == 1
+        assert route.call_count == 1
