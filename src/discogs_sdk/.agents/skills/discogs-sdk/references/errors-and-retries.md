@@ -1,4 +1,4 @@
-<!-- Generated from docs/errors-and-retries.md by scripts/generate_skill_refs.py for main; do not edit. -->
+<!-- Generated from docs/errors-and-retries.md by scripts/generate_skill_refs.py for v0.11.0; do not edit. -->
 
 # Errors and retries
 
@@ -41,7 +41,7 @@ non-negative number of seconds or an HTTP-date. Otherwise, after a transport fai
 zero-based index of the attempt that just failed. The default three retries therefore wait 1, 2 and 4 seconds, each
 plus up to one second of random jitter.
 
-The `attempts` field of [`RequestEvent`](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/observability.md) reports how many were sent.
+The `attempts` field of [`RequestEvent`](https://github.com/jmfontaine/discogs-sdk/blob/v0.11.0/docs/observability.md) reports how many were sent.
 
 ## Pacing
 
@@ -72,12 +72,12 @@ print(
   window. OAuth requests are signed after the wait.
 - **What never waits.** A cache hit and a request `cache_only()` refuses never wait. An attempt a
   [request budget](#request-budgets) would refuse is refused at once, without waiting.
-- **Observability.** The wait is not part of the request: it adds no [request event](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/observability.md), and
+- **Observability.** The wait is not part of the request: it adds no [request event](https://github.com/jmfontaine/discogs-sdk/blob/v0.11.0/docs/observability.md), and
   `elapsed_ms` measures the network attempt only. A wait is logged at INFO level on the `discogs_sdk` logger.
 - **Interrupting a wait.** `Discogs` waits with `time.sleep()`, so Ctrl+C (`KeyboardInterrupt`) ends it; `AsyncDiscogs`
   waits with `asyncio.sleep()`, which never blocks the event loop and ends when the task is cancelled, for example by
   `asyncio.timeout()`. Either way the attempt it was waiting for is not sent. An async lazy proxy fetches in a task of
-  its own, shared by everyone awaiting it ([Concurrency](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/concurrency.md)): cancelling one awaiter leaves the fetch to
+  its own, shared by everyone awaiting it ([Concurrency](https://github.com/jmfontaine/discogs-sdk/blob/v0.11.0/docs/concurrency.md)): cancelling one awaiter leaves the fetch to
   the others, and once the last is cancelled the fetch stops at its pacing wait, the one under way or the next, a paced
   retry included, without sending. It is not charged to a request budget for the attempt it never sent, and the
   proxy can be awaited again, which starts a fresh fetch. Attempts already sent stand, and a wait with no pacing in it
@@ -118,7 +118,7 @@ print(f"{budget.used} sent, {budget.remaining} left")
   it. The budget is checked again after the wait, so a retry whose allowance concurrent work spent meanwhile is
   refused then.
 - **Counting.** `budget.used` and `budget.remaining` change as attempts are charged, just before each is sent. Each
-  call still emits one [request event](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/observability.md): once every call drawing from the budget has finished,
+  call still emits one [request event](https://github.com/jmfontaine/discogs-sdk/blob/v0.11.0/docs/observability.md): once every call drawing from the budget has finished,
   including tasks that outlive the block, the `attempts` of their events add up to `used`. That includes a call ended
   after its first attempt in a way the SDK does not handle: cancelled, interrupted (`KeyboardInterrupt`), or stopped by
   another exception, such as the `httpx2.HTTPStatusError` raised by a response hook of an injected `http_client` that
@@ -127,9 +127,9 @@ print(f"{budget.used} sent, {budget.remaining} left")
   raises while reporting it. Ended before its first attempt, it spends nothing and emits no event.
 - **What a budget cannot see.** It counts the attempts the SDK makes. An injected `http_client` whose transport
   retries a connection or whose own authentication answers a challenge with a second request can send more within
-  one attempt (see [Custom HTTP clients](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/http-clients.md)).
+  one attempt (see [Custom HTTP clients](https://github.com/jmfontaine/discogs-sdk/blob/v0.11.0/docs/http-clients.md)).
 - **Scope.** A budget limits the client it was opened on, and only requests made in the current execution context, like
-  `no_cache()` ([Concurrency](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/concurrency.md) explains how tasks and threads share one). Outside the block nothing
+  `no_cache()` ([Concurrency](https://github.com/jmfontaine/discogs-sdk/blob/v0.11.0/docs/concurrency.md) explains how tasks and threads share one). Outside the block nothing
   changes.
 - **Nesting.** An attempt is charged to every enclosing budget of the client, and refused when any of them is spent:
   an inner budget can lower an outer limit, never lift it.
@@ -246,7 +246,7 @@ it with `exports.list()` or `uploads.list()` instead of submitting again.
 
 Only a 2xx response is a success. Any other final status, a redirect or
 `304 Not Modified` included, raises `DiscogsAPIError` with that status, and the SDK
-never follows a redirect (see [Custom HTTP clients](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/http-clients.md)).
+never follows a redirect (see [Custom HTTP clients](https://github.com/jmfontaine/discogs-sdk/blob/v0.11.0/docs/http-clients.md)).
 
 `str(exc)` on a `DiscogsAPIError` is a short summary, `"<status>: <message>"`. The
 message is the body's `message` when that is a non-empty string, otherwise the body
