@@ -34,10 +34,12 @@ skill ships inside the installed package, so it matches that version.
    the value is a pacing hint, not an atomic budget shared across concurrent work. Do not wrap reads in another retry
    layer: reads already retry. See
    [references/errors-and-retries.md](references/errors-and-retries.md#rate-limits-and-retries).
-7. **Writes.** After an ambiguous failure (a timeout, a dropped connection, a 5xx), poll for a bounded time with new
-   proxies or iterators inside `client.no_cache()`: Discogs serves stale reads after a write, and a resolved proxy
-   never refetches. One read missing the change does not prove failure. Do not blindly resubmit a create; report an
-   outcome polling cannot establish as unknown. See
+7. **Writes.** The account's collection and wantlist are under `client.users.get(username)`, with `username` from
+   `client.user.identity()`. After an ambiguous failure (`DiscogsConnectionError` for a timeout or a dropped connection,
+   or `DiscogsAPIError` with a 5xx `status_code`), poll for a bounded time with new proxies or iterators inside
+   `client.no_cache()`: Discogs serves stale reads after a write, and a resolved proxy never refetches. One read missing
+   the change does not prove failure. Do not blindly resubmit a create; report an outcome polling cannot establish as
+   unknown. See
    [references/errors-and-retries.md](references/errors-and-retries.md#settling-an-ambiguous-write).
 8. **Caching.** Off by default (`cache=True` turns it on). `client.no_cache()` bypasses it; `client.cache_only()`
    raises `CacheMissError` instead of sending a request. On `AsyncDiscogs` both are async context managers, so write
@@ -46,22 +48,10 @@ skill ships inside the installed package, so it matches that version.
 9. **Field names.** Use the Python names (`catalog_number`, `extra_artists`, `name_variation`, …); `model.raw` holds
    what Discogs sent. See [references/getting-started.md](references/getting-started.md#field-names).
 10. **HTTP clients.** A custom `http_client` must be an `httpx2` client, never `httpx`; the SDK does not close it.
-11. **Public API only.** Never import `discogs_sdk._*`. Never call api.discogs.com directly when an SDK method exists.
+11. **Public API only.** Import exceptions from `discogs_sdk` itself; never import `discogs_sdk._*`. Never call
+    api.discogs.com directly when an SDK method exists.
 
 ## Examples
-
-Lazy loading, and where `NotFoundError` is raised:
-
-```python
-from discogs_sdk import Discogs, NotFoundError
-
-with Discogs() as client:  # reads DISCOGS_TOKEN
-    release = client.releases.get(352665)  # no request yet
-    try:
-        print(release.title)  # the GET is sent here
-    except NotFoundError:
-        print("No such release")
-```
 
 Async: keep the proxy to chain after awaiting it:
 
@@ -97,20 +87,9 @@ with Discogs() as client:
         print("Near the rate limit; slow down")
 ```
 
-Cache scopes:
-
-```python
-from discogs_sdk import CacheMissError, Discogs
-
-with Discogs(cache=True) as client:
-    with client.no_cache():
-        fresh = client.releases.get(352665).title  # always reaches Discogs
-    with client.cache_only():
-        try:
-            cached = client.releases.get(352665).title  # never reaches Discogs
-        except CacheMissError:
-            print("Not cached")
-```
+The references have runnable examples of [catching `NotFoundError`](references/getting-started.md#lazy-loading), the
+[cache scopes on both clients](references/caching.md) and
+[settling an ambiguous write](references/errors-and-retries.md#settling-an-ambiguous-write).
 
 ## References
 

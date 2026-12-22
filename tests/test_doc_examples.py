@@ -522,15 +522,12 @@ DOC_ROUTES: dict[str, DocRoutes] = {
         ),
     ),
     SKILL_MD: DocRoutes(
-        routes=(_release, _artist, _artist_releases, _search),
+        routes=(_artist, _artist_releases, _search),
         requests=(
-            RELEASE_GET,
             # Async: the kept proxy chains to the artist's releases
             "GET /artists/3857",
             "GET /artists/3857/releases",
             SEARCH_GET,
-            # no_cache(); cache_only() raises CacheMissError before any request
-            RELEASE_GET,
         ),
     ),
 }
