@@ -3,71 +3,42 @@
 from __future__ import annotations
 
 import pytest
-import respx
 
 from discogs_sdk import Discogs, DiscogsError, PageResult
-from tests.conftest import BASE_URL, make_artist_release, make_paginated_response
-
-PATH = "/artists/3857/releases"
-PAGES = 3
-PER_PAGE = 2
-
-
-def _url(page: int) -> str:
-    return f"{BASE_URL}{PATH}?page={page}&per_page={PER_PAGE}"
-
-
-def _titles(page: int) -> list[str]:
-    return [f"Track {page}.{i}" for i in range(PER_PAGE)]
-
-
-def _three_pages(router) -> respx.Route:
-    """Serve a three-page listing, answering by the requested page number."""
-
-    def respond(request):
-        page = int(request.url.params.get("page", "1"))
-        body = make_paginated_response(
-            "releases",
-            [
-                make_artist_release(id=page * 10 + i, title=title)
-                for i, title in enumerate(_titles(page))
-            ],
-            page=page,
-            pages=PAGES,
-            per_page=PER_PAGE,
-            total_items=PAGES * PER_PAGE,
-            next_url=_url(page + 1) if page < PAGES else None,
-        )
-        return respx.MockResponse(200, json=body)
-
-    return router.get(PATH).mock(side_effect=respond)
+from tests.conftest import make_artist_release
+from tests.doubles.listing import (
+    ALL_TITLES,
+    PAGES,
+    PATH,
+    PER_PAGE,
+    page_url,
+    serve_three_pages,
+    titles,
+)
 
 
 def _listing(client: Discogs, page: int | None = None):
     return client.artists.get(3857).releases.list(page=page, per_page=PER_PAGE)
 
 
-ALL_TITLES = [t for page in range(1, PAGES + 1) for t in _titles(page)]
-
-
 class TestFetch:
     def test_fetches_exactly_the_requested_page(self, client, respx_mock):
-        route = _three_pages(respx_mock)
+        route = serve_three_pages(respx_mock)
         result = _listing(client, page=2).fetch()
         assert route.call_count == 1
         request = route.calls.last.request
         assert request.url.params["page"] == "2"
         assert request.url.params["per_page"] == str(PER_PAGE)
         assert isinstance(result, PageResult)
-        assert [r.title for r in result.items] == _titles(2)
+        assert [r.title for r in result.items] == titles(2)
         assert (result.page, result.per_page) == (2, PER_PAGE)
         assert (result.total_items, result.total_pages) == (PAGES * PER_PAGE, PAGES)
-        assert result.urls == {"next": _url(3)}
+        assert result.urls == {"next": page_url(3)}
         _ = result.items, result.urls
         assert route.call_count == 1
 
     def test_second_fetch_is_a_cache_hit(self, respx_mock):
-        route = _three_pages(respx_mock)
+        route = serve_three_pages(respx_mock)
         client = Discogs(token="t", cache=True)
         listing = _listing(client, page=2)
         first = listing.fetch()
@@ -77,7 +48,7 @@ class TestFetch:
         assert route.call_count == 1
 
     def test_second_fetch_under_no_cache_is_a_second_request(self, respx_mock):
-        route = _three_pages(respx_mock)
+        route = serve_three_pages(respx_mock)
         client = Discogs(token="t", cache=True)
         listing = _listing(client, page=2)
         with client.no_cache():
@@ -88,29 +59,29 @@ class TestFetch:
         assert route.call_count == 2
 
     def test_fetch_then_iteration_yields_the_whole_listing(self, client, respx_mock):
-        _three_pages(respx_mock)
+        serve_three_pages(respx_mock)
         listing = _listing(client)
         listing.fetch()
         assert listing.page is None
         assert [r.title for r in listing] == ALL_TITLES
 
     def test_fetch_mid_iteration_neither_repeats_nor_skips(self, client, respx_mock):
-        _three_pages(respx_mock)
+        serve_three_pages(respx_mock)
         listing = _listing(client)
         seen = [next(listing).title for _ in range(3)]
         assert listing.page == 2
         result = listing.fetch()
         assert result.page == 1
         assert listing.page == 2
-        assert listing.next_url == _url(3)
+        assert listing.next_url == page_url(3)
         seen += [r.title for r in listing]
         assert seen == ALL_TITLES
 
     def test_fetch_after_iteration_leaves_it_exhausted(self, client, respx_mock):
-        _three_pages(respx_mock)
+        serve_three_pages(respx_mock)
         listing = _listing(client)
         assert [r.title for r in listing] == ALL_TITLES
-        assert [r.title for r in listing.fetch().items] == _titles(1)
+        assert [r.title for r in listing.fetch().items] == titles(1)
         assert [r.title for r in listing] == []
         assert listing.page == PAGES
 

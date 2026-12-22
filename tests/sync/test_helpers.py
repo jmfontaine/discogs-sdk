@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime
 from unittest.mock import patch
 
 import httpx2
 import pytest
-import respx
 
 from discogs_sdk import (
     Discogs,
@@ -22,82 +20,15 @@ from discogs_sdk.helpers import ReleaseBoundary, releases_added_since
 from tests.conftest import (
     BASE_URL,
     make_paginated_response,
-    make_release,
-    make_search_result,
     mock_router,
 )
-
-CUTOFF = datetime(2026, 10, 1, tzinfo=UTC)
-
-
-def _added(days: float) -> str:
-    """``date_added`` as Discogs sends it, *days* after the cutoff."""
-    return (CUTOFF + timedelta(days=days)).isoformat()
-
-
-# Two pages, newest first; release 6 is the first one added before the cutoff.
-TWO_PAGES = [
-    [(1, _added(5)), (2, _added(4)), (3, _added(3))],
-    [(4, _added(2)), (5, _added(0)), (6, _added(-1)), (7, _added(-2))],
-]
-
-
-class _Discogs:
-    """A mocked /database/search and /releases/{id}, answering by page and id."""
-
-    def __init__(
-        self,
-        router: respx.MockRouter,
-        pages: Sequence[Sequence[tuple[int, str | None]]],
-        *,
-        failures: dict[int, int] | None = None,
-    ) -> None:
-        self.pages = pages
-        self.dates = {rid: added for page in pages for rid, added in page}
-        # Release id -> how many 503s to answer before the 200.
-        self.failures = dict(failures or {})
-        self.search = router.get("/database/search").mock(side_effect=self._search)
-        # The strict router fails a route that is never called, and an empty
-        # search needs no lookup.
-        if self.dates:
-            self.lookup = router.get(path__regex=r"^/releases/(?P<rid>\d+)$").mock(
-                side_effect=self._lookup
-            )
-
-    def _search(self, request):
-        page = int(request.url.params["page"])
-        items = self.pages[page - 1] if page <= len(self.pages) else []
-        body = make_paginated_response(
-            "results",
-            [make_search_result(id=rid) for rid, _ in items],
-            page=page,
-            pages=len(self.pages),
-            next_url=(
-                f"{BASE_URL}/database/search?page={page + 1}"
-                if page < len(self.pages)
-                else None
-            ),
-        )
-        return respx.MockResponse(200, json=body)
-
-    def _lookup(self, request, rid):
-        rid = int(rid)
-        if self.failures.get(rid):
-            self.failures[rid] -= 1
-            return respx.MockResponse(503)
-        body = make_release(id=rid)
-        if self.dates[rid] is not None:
-            body["date_added"] = self.dates[rid]
-        return respx.MockResponse(200, json=body)
-
-    def looked_up(self) -> list[int]:
-        return [
-            int(call.request.url.path.rsplit("/", 1)[1]) for call in self.lookup.calls
-        ]
-
-
-def _sends(events: list[RequestEvent]) -> int:
-    return sum(e.attempts for e in events if e.source == "network")
+from tests.doubles.release_search import (
+    CUTOFF,
+    TWO_PAGES,
+    ReleaseSearchServer,
+    added,
+    network_sends,
+)
 
 
 @pytest.fixture
@@ -114,17 +45,17 @@ class TestScan:
     def test_returns_the_window_newest_first_at_the_documented_cost(
         self, no_retry_client, respx_mock, events
     ):
-        api = _Discogs(respx_mock, TWO_PAGES)
+        api = ReleaseSearchServer(respx_mock, TWO_PAGES)
 
         result = releases_added_since(no_retry_client, CUTOFF, artist="Nine Inch Nails")
 
         assert [r.id for r in result.releases] == [1, 2, 3, 4, 5]
         assert [r.date_added for r in result.releases] == [
-            datetime.fromisoformat(_added(d)) for d in (5, 4, 3, 2, 0)
+            datetime.fromisoformat(added(d)) for d in (5, 4, 3, 2, 0)
         ]
         assert result.complete is True
         # Two pages, five releases in the window, plus the one that ends the scan.
-        assert _sends(events) == 2 + 5 + 1
+        assert network_sends(events) == 2 + 5 + 1
         assert api.looked_up() == [1, 2, 3, 4, 5, 6]
         params = api.search.calls.last.request.url.params
         assert params["type"] == "release"
@@ -135,7 +66,7 @@ class TestScan:
     def test_a_date_means_the_start_of_that_day_in_utc(
         self, no_retry_client, respx_mock
     ):
-        _Discogs(
+        ReleaseSearchServer(
             respx_mock,
             [[(1, "2026-10-01T00:00:00+00:00"), (2, "2026-09-30T23:59:59+00:00")]],
         )
@@ -146,7 +77,9 @@ class TestScan:
         assert result.complete is True
 
     def test_a_release_without_date_added_is_skipped(self, no_retry_client, respx_mock):
-        api = _Discogs(respx_mock, [[(1, _added(2)), (2, None), (3, _added(1))]])
+        api = ReleaseSearchServer(
+            respx_mock, [[(1, added(2)), (2, None), (3, added(1))]]
+        )
 
         result = releases_added_since(no_retry_client, CUTOFF)
 
@@ -157,9 +90,9 @@ class TestScan:
     def test_a_release_repeated_across_pages_is_returned_once(
         self, no_retry_client, respx_mock
     ):
-        api = _Discogs(
+        api = ReleaseSearchServer(
             respx_mock,
-            [[(1, _added(3)), (2, _added(2))], [(2, _added(2)), (3, _added(1))]],
+            [[(1, added(3)), (2, added(2))], [(2, added(2)), (3, added(1))]],
         )
 
         result = releases_added_since(no_retry_client, CUTOFF)
@@ -170,25 +103,25 @@ class TestScan:
     def test_no_results_is_empty_and_complete_after_one_request(
         self, no_retry_client, respx_mock, events
     ):
-        _Discogs(respx_mock, [[]])
+        ReleaseSearchServer(respx_mock, [[]])
 
         result = releases_added_since(no_retry_client, CUTOFF)
 
         assert result.releases == []
         assert result.complete is True
-        assert _sends(events) == 1
+        assert network_sends(events) == 1
 
     def test_an_empty_page_with_a_next_page_does_not_end_the_scan(
         self, no_retry_client, respx_mock, events
     ):
-        api = _Discogs(respx_mock, [[], [(1, _added(1)), (2, _added(-1))]])
+        api = ReleaseSearchServer(respx_mock, [[], [(1, added(1)), (2, added(-1))]])
 
         result = releases_added_since(no_retry_client, CUTOFF)
 
         assert [r.id for r in result.releases] == [1]
         assert result.complete is True
         assert api.search.call_count == 2
-        assert _sends(events) == 2 + 2
+        assert network_sends(events) == 2 + 2
 
 
 class TestCap:
@@ -197,7 +130,7 @@ class TestCap:
     def test_a_cap_reached_mid_window_returns_what_was_found(
         self, no_retry_client, respx_mock, events, max_requests, found
     ):
-        api = _Discogs(respx_mock, TWO_PAGES)
+        api = ReleaseSearchServer(respx_mock, TWO_PAGES)
 
         result = releases_added_since(
             no_retry_client, CUTOFF, max_requests=max_requests
@@ -205,13 +138,13 @@ class TestCap:
 
         assert [r.id for r in result.releases] == found
         assert result.complete is False
-        assert _sends(events) == max_requests
+        assert network_sends(events) == max_requests
         assert api.search.call_count == 1
 
     def test_a_cap_reached_on_an_empty_page_skips_the_next_page(self, events):
         # The release on page 2 is never looked up, so its route goes uncalled.
         with mock_router(assert_all_called=False) as router:
-            api = _Discogs(router, [[], [(1, _added(1))]])
+            api = ReleaseSearchServer(router, [[], [(1, added(1))]])
             client = Discogs(
                 token="test-token", max_retries=0, on_request=events.append
             )
@@ -220,13 +153,13 @@ class TestCap:
 
         assert result.releases == []
         assert result.complete is False
-        assert _sends(events) == 1
+        assert network_sends(events) == 1
         assert api.search.call_count == 1
         assert api.lookup.call_count == 0
 
     def test_a_retry_the_cap_cannot_afford_stops_the_scan(self, respx_mock, events):
         client = Discogs(token="test-token", max_retries=3, on_request=events.append)
-        api = _Discogs(respx_mock, TWO_PAGES, failures={2: 1})
+        api = ReleaseSearchServer(respx_mock, TWO_PAGES, failures={2: 1})
 
         with patch("time.sleep") as sleep:
             result = releases_added_since(client, CUTOFF, max_requests=3)
@@ -234,7 +167,7 @@ class TestCap:
         # The search, release 1, then release 2 answers 503 and its retry is refused.
         assert [r.id for r in result.releases] == [1]
         assert result.complete is False
-        assert _sends(events) == 3
+        assert network_sends(events) == 3
         assert api.looked_up() == [1, 2]
         sleep.assert_not_called()
         lookup_2 = next(e for e in events if e.url.endswith("/releases/2"))
@@ -249,26 +182,28 @@ class TestCap:
         self, respx_mock, events, failures, max_requests
     ):
         client = Discogs(token="test-token", max_retries=3, on_request=events.append)
-        _Discogs(respx_mock, [[(1, _added(1)), (2, _added(-1))]], failures=failures)
+        ReleaseSearchServer(
+            respx_mock, [[(1, added(1)), (2, added(-1))]], failures=failures
+        )
 
         with patch("time.sleep"):
             result = releases_added_since(client, CUTOFF, max_requests=max_requests)
 
         assert [r.id for r in result.releases] == [1]
         assert result.complete is True
-        assert _sends(events) == max_requests
+        assert network_sends(events) == max_requests
 
     @pytest.mark.parametrize("max_requests", [None, 10])
     def test_an_enclosing_budget_stops_the_scan(self, respx_mock, events, max_requests):
         client = Discogs(token="test-token", max_retries=3, on_request=events.append)
-        _Discogs(respx_mock, TWO_PAGES, failures={2: 1})
+        ReleaseSearchServer(respx_mock, TWO_PAGES, failures={2: 1})
 
         with patch("time.sleep"), client.request_budget(3) as budget:
             result = releases_added_since(client, CUTOFF, max_requests=max_requests)
 
         assert [r.id for r in result.releases] == [1]
         assert result.complete is False
-        assert _sends(events) == budget.used == 3
+        assert network_sends(events) == budget.used == 3
 
     def test_a_refusal_from_another_budget_propagates(self, respx_mock):
         # Raised by the callback after the search spends the last allowed send,
@@ -285,7 +220,7 @@ class TestCap:
             raise foreign
 
         client = Discogs(token="test-token", max_retries=0, on_request=callback)
-        _Discogs(respx_mock, [[]])
+        ReleaseSearchServer(respx_mock, [[]])
 
         with pytest.raises(RequestBudgetExhaustedError) as exc_info:
             releases_added_since(client, CUTOFF, max_requests=1)
@@ -321,7 +256,7 @@ class TestCap:
         client = Discogs(
             token="test-token", max_retries=0, cache=True, on_request=events.append
         )
-        _Discogs(respx_mock, TWO_PAGES)
+        ReleaseSearchServer(respx_mock, TWO_PAGES)
         first = releases_added_since(client, CUTOFF)
         events.clear()
 
@@ -329,7 +264,7 @@ class TestCap:
 
         assert again == first
         assert again.complete is True
-        assert _sends(events) == 0
+        assert network_sends(events) == 0
         client.close()
 
 
@@ -337,42 +272,42 @@ class TestBoundary:
     def test_an_older_first_hit_is_the_boundary_and_ends_the_scan(
         self, no_retry_client, respx_mock, events
     ):
-        api = _Discogs(respx_mock, [[(1, _added(-1)), (2, _added(-2))]])
+        api = ReleaseSearchServer(respx_mock, [[(1, added(-1)), (2, added(-2))]])
 
         result = releases_added_since(no_retry_client, CUTOFF)
 
         assert result.releases == []
         assert result.complete is True
         assert result.boundary == ReleaseBoundary(
-            id=1, date_added=datetime.fromisoformat(_added(-1))
+            id=1, date_added=datetime.fromisoformat(added(-1))
         )
         assert api.looked_up() == [1]
-        assert _sends(events) == 2
+        assert network_sends(events) == 2
 
     def test_an_exact_cutoff_match_and_an_undated_release_do_not_set_it(
         self, no_retry_client, respx_mock
     ):
-        api = _Discogs(
+        api = ReleaseSearchServer(
             respx_mock,
-            [[(1, _added(0)), (2, None), (3, _added(-1)), (4, _added(-2))]],
+            [[(1, added(0)), (2, None), (3, added(-1)), (4, added(-2))]],
         )
 
         result = releases_added_since(no_retry_client, CUTOFF)
 
         assert [r.id for r in result.releases] == [1]
         assert result.boundary == ReleaseBoundary(
-            id=3, date_added=datetime.fromisoformat(_added(-1))
+            id=3, date_added=datetime.fromisoformat(added(-1))
         )
         assert result.complete is True
         assert api.looked_up() == [1, 2, 3]
 
     @pytest.mark.parametrize(
-        "pages", [[[(1, _added(1))]], [[(1, _added(1))], []]], ids=["last", "empty"]
+        "pages", [[[(1, added(1))]], [[(1, added(1))], []]], ids=["last", "empty"]
     )
     def test_running_out_of_pages_leaves_it_absent(
         self, no_retry_client, respx_mock, pages
     ):
-        _Discogs(respx_mock, pages)
+        ReleaseSearchServer(respx_mock, pages)
 
         result = releases_added_since(no_retry_client, CUTOFF)
 
@@ -383,7 +318,7 @@ class TestBoundary:
     def test_a_budget_stop_before_it_leaves_it_absent(
         self, no_retry_client, respx_mock
     ):
-        _Discogs(respx_mock, TWO_PAGES)
+        ReleaseSearchServer(respx_mock, TWO_PAGES)
 
         result = releases_added_since(no_retry_client, CUTOFF, max_requests=7)
 
@@ -396,7 +331,7 @@ class TestBoundary:
         client = Discogs(
             token="test-token", max_retries=0, cache=True, on_request=events.append
         )
-        api = _Discogs(respx_mock, TWO_PAGES)
+        api = ReleaseSearchServer(respx_mock, TWO_PAGES)
         first = releases_added_since(client, CUTOFF)
         events.clear()
 
@@ -405,7 +340,7 @@ class TestBoundary:
         assert again.boundary == first.boundary
         assert again.boundary is not None
         assert again.boundary.id == 6
-        assert _sends(events) == 0
+        assert network_sends(events) == 0
         assert [e.source for e in events] == ["cache"] * 8
         assert api.looked_up() == [1, 2, 3, 4, 5, 6]
         client.close()
@@ -413,7 +348,7 @@ class TestBoundary:
 
 class TestSortCheck:
     def test_relevance_order_raises(self, no_retry_client, respx_mock):
-        _Discogs(respx_mock, [[(1, _added(2)), (2, _added(3)), (3, _added(1))]])
+        ReleaseSearchServer(respx_mock, [[(1, added(2)), (2, added(3)), (3, added(1))]])
 
         with pytest.raises(DiscogsError, match="not sorted by date_added"):
             releases_added_since(no_retry_client, CUTOFF)
@@ -422,7 +357,9 @@ class TestSortCheck:
         # Release 3 is newer than the cutoff but sorted after release 2, which is
         # older: the scan stops at release 2 and never sees it. This pins the
         # documented limitation, not a desired outcome.
-        api = _Discogs(respx_mock, [[(1, _added(2)), (2, _added(-1)), (3, _added(1))]])
+        api = ReleaseSearchServer(
+            respx_mock, [[(1, added(2)), (2, added(-1)), (3, added(1))]]
+        )
 
         result = releases_added_since(no_retry_client, CUTOFF)
 
@@ -455,7 +392,7 @@ class TestArguments:
         assert not respx_mock.calls
 
     def test_type_release_is_accepted(self, no_retry_client, respx_mock):
-        _Discogs(respx_mock, [[]])
+        ReleaseSearchServer(respx_mock, [[]])
 
         result = releases_added_since(no_retry_client, CUTOFF, type="release")
 
