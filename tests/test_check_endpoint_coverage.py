@@ -7,35 +7,17 @@ extractor builds from the SDK sources.
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 import textwrap
-from types import ModuleType
 
 import pytest
 
-from tests.conftest import REPO_ROOT
-
-
-def _load(name: str) -> ModuleType:
-    # `scripts/` is not a package, so load the file directly.
-    spec = importlib.util.spec_from_file_location(
-        name, REPO_ROOT / "scripts" / f"{name}.py"
-    )
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    # dataclasses resolve their own module through sys.modules while decorating.
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
+from tests.script_loader import load_script
 
 # The checker imports `generate_endpoints` as a sibling module, as it does when run
-# from `scripts/`.
-if "generate_endpoints" not in sys.modules:
-    _load("generate_endpoints")
-checker = _load("check_endpoint_coverage")
+# from `scripts/`, so that module must be registered first. Both define dataclasses,
+# so both must be registered.
+load_script("generate_endpoints", register=True, reuse=True)
+checker = load_script("check_endpoint_coverage", register=True)
 
 LISTING = "/marketplace/listings/{}"
 
