@@ -20,30 +20,27 @@ rate limit and would fail each other with 429. The default `just test` mocks HTT
 
 ### Async-First, Generate Sync
 
-`_sync/` is generated from `src/discogs_sdk/_async/` by `scripts/generate_sync.py`; the rule (edit only `_async/`,
-then `just generate-sync`) is in [CONTRIBUTING.md](CONTRIBUTING.md#async-first-architecture).
+Never edit `_sync/`: edit only `src/discogs_sdk/_async/`, then run `just generate-sync`
+([CONTRIBUTING.md](CONTRIBUTING.md#async-first-architecture)). `just sync-check` fails on a stale `_sync/`. What the
+generator renames, rewords and copies verbatim is in [`scripts/generate_sync.py`](scripts/generate_sync.py).
 
-The generator uses branch directives for code that differs between sync/async:
+Code that differs between the clients goes in a branch directive:
 ```python
 if True:  # ASYNC
     await asyncio.sleep(delay)
 else:
     time.sleep(delay)
 ```
-The sync generator keeps only the `else` branch, or drops the whole statement when there is
-no `else`. The `# ASYNC` comment must be on the `if True:` line; any other `if True:` under
-`_async/` fails generation, and so does an `else`-less directive that is the only statement
-in the body of a function, class or other compound statement. A failed run leaves `_sync/`
-untouched.
+The sync code keeps only the `else` branch, or nothing when there is no `else`. Generation fails, leaving `_sync/`
+untouched, unless:
 
-String literals are copied verbatim, except `__all__` entries (renamed on an exact match) and
-the literals listed in `REPR_RENAMES` inside a `__repr__` (today only `"<AsyncLazyResource "`).
-Docstrings are shared by both clients: the generator renames async names on whole words,
-rewrites code samples (literal blocks, doctest lines, inline literals) to sync syntax, and
-rewords a few fixed phrases ("Async client", "an async", "async iterator"). Prose that still
-says `async def`, `async with`, `async for` or `await` fails generation; word it so it holds
-for both clients. Where the two clients need different prose (tasks against threads, say),
-follow the docstring with an `ASYNC` directive whose `else` holds only the sync docstring:
+- `# ASYNC` is on the `if True:` line, and `_async/` has no other `if True:`
+- A directive that is the only statement in the body of a function, class or other compound statement has an `else`
+- A docstring both clients share has no `async def`, `async with`, `async for` or `await` in its prose (code samples
+  may use them); word it so it holds for both
+
+Where the clients need different docstrings, follow the docstring with a directive whose `else` holds only the sync
+one:
 ```python
 async def no_cache(self) -> AsyncGenerator[Self]:
     """Async docstring."""
@@ -52,8 +49,8 @@ async def no_cache(self) -> AsyncGenerator[Self]:
     else:
         """Sync docstring."""
 ```
-The sync code gets that docstring in place of the first one, checked and reworded the same way.
-Such a directive anywhere other than directly after a docstring fails generation.
+The wording rule then applies to the sync docstring, not the async one. Such a directive anywhere but directly after a
+docstring fails generation.
 
 ### Shared Base (`_base_client.py`)
 
@@ -129,31 +126,24 @@ Env vars: `DISCOGS_TOKEN`, `DISCOGS_CONSUMER_KEY`, `DISCOGS_CONSUMER_SECRET`, `D
 
 How to run the tests is in [CONTRIBUTING.md](CONTRIBUTING.md#testing). The invariants the harness enforces:
 
-- HTTP mocking uses `respx` at the transport level via the `respx_mock` fixture, defined once in `tests/conftest.py`
-  (routes relative to `BASE_URL`). It overrides the fixture respx's own pytest plugin provides, which patches only
-  httpx/httpcore and has no `base_url`; never redefine it per file. A test that needs its own router, or one with
-  `assert_all_called=False`, enters `mock_router(...)` from `tests/conftest.py` rather than calling `respx.mock`.
-  Because the SDK runs on httpx2, every router must pass `using="httpcore2"` — respx's built-in mockers only patch
-  httpx/httpcore and would silently intercept nothing — and `mock_router` is the one place that does. That mocker
-  is registered by `pytest-httpx2` (respx's httpx2 companion, same author), which loads as a pytest plugin. Code
-  outside pytest (an ad-hoc script, a REPL) must `import pytest_httpx2` before `respx.mock(using="httpcore2")`, or
-  respx patches nothing and the requests reach the real API. Inside pytest, a session-scoped autouse fixture in
-  `tests/conftest.py` aborts the run before the first test when the mocker is missing (plugin not installed, or
-  disabled with `-p no:pytest_httpx2`)
-- Build mocked responses with `respx.MockResponse(...)`, never `httpx2.Response(...)`: respx's `return_value` and
-  `side_effect` guards hard-code `isinstance(..., httpx.Response)` and reject httpx2 responses outright
-  ([respx#324](https://github.com/lundberg/respx/issues/324)). Exceptions are the opposite — `side_effect` must
-  raise `httpx2.*` errors, since an `httpx.ConnectError` surfaces unchanged and escapes the SDK's handlers.
-  Both rules carry a `KLUDGE:` in `tests/conftest.py` with the removal condition
+- Mock HTTP with the `respx_mock` fixture from [`tests/conftest.py`](tests/conftest.py) (routes relative to
+  `BASE_URL`); never redefine it per file. A test that needs its own router, or one with `assert_all_called=False`,
+  enters `mock_router(...)` from the same file, never `respx.mock`
+- Every router must pass `using="httpcore2"`, which `mock_router` does. Outside pytest (an ad-hoc script, a REPL), also
+  `import pytest_httpx2` before `respx.mock(using="httpcore2")`. Miss either and respx silently patches nothing, so
+  requests reach the real API. Inside pytest, an autouse fixture aborts the run before the first test when the
+  `httpcore2` mocker is not registered, as when the `pytest-httpx2` plugin is missing or disabled
+- Build mocked responses with `respx.MockResponse(...)`, never `httpx2.Response(...)`. Exceptions are the opposite:
+  `side_effect` must raise `httpx2.*` errors, never `httpx.*` ones. The `KLUDGE:` in `tests/conftest.py` says why, and
+  when to drop `respx.MockResponse`
 - Shared payload factories in `tests/conftest.py` (`make_release()`, `make_artist()`, etc.)
 - Async tests in `tests/async/`, sync tests in `tests/sync/` (both hand-maintained). Tests of shared, client-agnostic
   code (`BaseClient`, `build_oauth_header`, the exceptions) live once in `tests/`, not in both trees
 - A new simulated service or cache double that twin files share, or one extracted from copies in both trees, goes in
-  `tests/doubles/`, so both clients face the same inputs. Doubles already shared from `tests/conftest.py`, such as
-  `SpyCache`, stay where they are. Only client-independent parts go in `tests/doubles/`: client construction, calls,
-  awaits, concurrency controls and assertions stay in each tree. Share definitions, never state: a test builds its own
-  server, cache and exception, so request history, failure counters, cache entries and raised causes never cross tests
-  or trees
+  [`tests/doubles/`](tests/doubles/__init__.py). Doubles already shared from `tests/conftest.py`, such as `SpyCache`,
+  stay where they are. Only client-independent parts go there: client construction, calls, awaits, concurrency
+  controls and assertions stay in each tree. Share definitions, never state: a test builds its own server, cache and
+  exception
 - A test added to one tree needs a twin with the same file, class and function name in the other.
   `tests/test_sync_async_parity.py` fails on any test without one, unless its `ALLOWED` list exempts it with a
   reason (await-only behaviour, the tasks/threads pairs, tests of shared models). It also fails on an allow-list
@@ -173,33 +163,32 @@ How to run the tests is in [CONTRIBUTING.md](CONTRIBUTING.md#testing). The invar
   examples request; register a route only for a request an example actually sends (an unread lazy proxy sends
   none). A failure names the file and line. Skip a block only with `<!-- doc-test: skip (reason) -->` on the line
   right before its fence
-- Tests load a script from `scripts/` (not a package) with `load_script()` from `tests/script_loader.py`. A call
-  returns a fresh module unless it passes `reuse=True`, which shares the one already in `sys.modules`. Pass
-  `register=True` only for a script that defines dataclasses or that a script loaded in the same test module imports
-  by name (`check_endpoint_coverage` imports `generate_endpoints`). An import from a script the test does not load,
-  such as `check_distributions` importing `generate_skill_refs`, does not count. A test that monkeypatches a script
-  loads it unregistered and without `reuse`
+- Tests load a script from `scripts/` with `load_script()` from [`tests/script_loader.py`](tests/script_loader.py),
+  whose docstring explains its flags. Pass `register=True` only for a script that defines dataclasses or that a script
+  loaded in the same test module imports by name. A test that monkeypatches a script loads it unregistered and without
+  `reuse`
 - `pytest-asyncio` with `asyncio_mode="auto"` — no need for `@pytest.mark.asyncio`
 - Integration tests marked with `@pytest.mark.integration`, excluded by default
 - `.github/workflows/integration.yml` runs the live suite weekly (and on manual dispatch),
   authenticated with the repository secrets. A scheduled failure opens (or comments on) an issue
   labelled `integration-failure` that names each failed job and step. GitHub disables cron workflows
   after 60 days without repository activity, so re-enable it if the repo goes quiet
-- The live suite never resets the account. Each writing test removes what it created in a `finally` block, and
-  marks everything it creates (the exact folder names in `TEST_FOLDERS`, `WANT_MARKER`) so the *next* run reclaims
-  what a killed run left; writes stay in the suite's own scratch folder, never folder 1 (Uncategorized). A folder of
-  another name and an untagged want are the owner's and are never touched. So is an exact-name folder holding a
-  release the suite never adds there, and finding one stops the sweep before its first deletion (a skip locally, a
-  failure on GitHub Actions), as does a listed copy without an `instance_id`, which its delete needs. The wantlist
-  test adds its want only after a page-by-page scan proves it absent: when the scan does not find it, a missing or
-  inconsistent count, page number, page size or next link stops the test before any write, the same way. A tagged
-  want it finds is reclaimed whatever the pages report, provided the listing reports a count, which the test's read
-  budget needs. How the sweep, the tagging, the scan and the one uncovered window work is documented in
-  `tests/integration/conftest.py` and `tests/integration/test_wantlist.py`. `tests/test_integration_safety.py` runs
-  those flows against mocks to prove nothing else is deleted or overwritten
+- The live suite never resets the account. These rules keep the owner's data safe, and each stop is a skip locally and
+  a failure on GitHub Actions. [`tests/integration/conftest.py`](tests/integration/conftest.py) and
+  [`test_wantlist.py`](tests/integration/test_wantlist.py) document the mechanics and the one uncovered window;
+  [`tests/test_integration_safety.py`](tests/test_integration_safety.py) checks the rules against mocks
+  - **Cleanup:** each writing test removes what it created in a `finally` block, and marks everything it creates (the
+    exact folder names in `TEST_FOLDERS`, `WANT_MARKER`) so the *next* run reclaims what a killed run left
+  - **Destination:** writes stay in the suite's own scratch folder, never folder 1 (Uncategorized)
+  - **Ownership:** never touch a folder of another name, an exact-name folder holding a release the suite never adds
+    there, or an untagged want: they are the owner's
+  - **Folder sweep:** stop before the first deletion if an exact-name folder holds such a release, or lists a copy
+    without an `instance_id`
+  - **Wantlist:** add the want only after a page-by-page scan proves it absent. Stop before any write if the want is
+    there untagged, if the listing reports no count, or if the scan misses the want and any count, page number, page
+    size or next link is missing or inconsistent. A tagged want is reclaimed even when the pages disagree
 - To stub `eventually()`, patch the `time` name in `tests/integration/conftest.py`, as the autouse fixture in
-  `tests/test_integration_safety.py` does, never `time.sleep` by dotted path: that replaces the function
-  process-wide, the SDK's own retry sleeps included
+  `tests/test_integration_safety.py` does, never `time.sleep` by dotted path, which replaces it process-wide
 
 ## Design Decisions
 
