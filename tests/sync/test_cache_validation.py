@@ -14,11 +14,9 @@ import pytest
 import respx
 
 from discogs_sdk import (
-    CacheEntry,
     CacheMissError,
     Discogs,
     DiscogsError,
-    MemoryCache,
     ResponseCache,
     SQLiteCache,
 )
@@ -32,6 +30,12 @@ from tests.conftest import (
     make_release,
     mock_router,
     seed_cache,
+)
+from tests.doubles.caches import (
+    NoDeleteCache,
+    RaisingDeleteCache,
+    new_cache,
+    stored_body,
 )
 
 
@@ -105,45 +109,9 @@ def endpoint(request) -> Endpoint:
 
 @pytest.fixture(params=["memory", "sqlite"])
 def backend(request, tmp_path):
-    cache = (
-        MemoryCache(ttl=600)
-        if request.param == "memory"
-        else SQLiteCache(ttl=600, cache_dir=tmp_path)
-    )
+    cache = new_cache(request.param, tmp_path)
     yield cache
     cache.close()
-
-
-class NoDeleteCache(ResponseCache):
-    """A third-party backend written before ``delete`` existed."""
-
-    def __init__(self) -> None:
-        super().__init__(ttl=0)
-        self.store: dict[str, CacheEntry] = {}
-
-    def get(self, key: str) -> CacheEntry | None:
-        return self.store.get(key)
-
-    def set(
-        self, key: str, status_code: int, headers: dict[str, str], body: bytes
-    ) -> None:
-        self.store[key] = (status_code, headers, body)
-
-    def clear(self) -> None:
-        self.store.clear()
-
-    def close(self) -> None:
-        pass
-
-
-class RaisingDeleteCache(NoDeleteCache):
-    def delete(self, key: str) -> None:
-        raise RuntimeError("backend is down")
-
-
-def _body(cache: ResponseCache, key: str) -> Any:
-    entry = cache.get(key)
-    return None if entry is None else json.loads(entry[2])
 
 
 class TestFreshBodies:
@@ -189,7 +157,7 @@ class TestInvalidCacheHits:
         assert [(e.source, e.attempts, e.stored) for e in events] == [
             ("network", 1, True)
         ]
-        assert _body(backend, key) == endpoint.valid
+        assert stored_body(backend, key) == endpoint.valid
 
     def test_invalid_refetch_raises_and_drops_the_entry(self, endpoint, backend):
         events = []
@@ -260,7 +228,7 @@ class TestInvalidCacheHits:
             assert endpoint.call(client) == endpoint.expected
             client.close()
         assert route.call_count == 1
-        assert _body(backend, key) == endpoint.valid
+        assert stored_body(backend, key) == endpoint.valid
 
     def test_backend_without_delete_never_serves_the_entry(self, endpoint):
         cache = NoDeleteCache()
@@ -274,11 +242,11 @@ class TestInvalidCacheHits:
                 with client.cache_only(), pytest.raises(CacheMissError):
                     endpoint.call(client)
             assert route.call_count == 0
-            assert _body(cache, key) == endpoint.invalid
+            assert stored_body(cache, key) == endpoint.invalid
             assert endpoint.call(client) == endpoint.expected
             client.close()
         assert route.call_count == 1
-        assert _body(cache, key) == endpoint.valid
+        assert stored_body(cache, key) == endpoint.valid
 
 
 def _seed_status(client: Discogs, cache: ResponseCache, status: int) -> str:
@@ -296,12 +264,7 @@ def _seed_status(client: Discogs, cache: ResponseCache, status: int) -> str:
 
 @pytest.fixture(params=["memory", "sqlite", "custom"])
 def any_backend(request, tmp_path):
-    if request.param == "memory":
-        cache: ResponseCache = MemoryCache(ttl=600)
-    elif request.param == "sqlite":
-        cache = SQLiteCache(ttl=600, cache_dir=tmp_path)
-    else:
-        cache = RaisingDeleteCache()
+    cache = new_cache(request.param, tmp_path)
     yield cache
     cache.close()
 

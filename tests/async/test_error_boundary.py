@@ -29,6 +29,12 @@ from tests.conftest import (
     make_release,
     mock_router,
 )
+from tests.doubles.transport import (
+    DETERMINISTIC_CAUSES,
+    TRANSIENT_CAUSES,
+    cause_id,
+    request_error_classes,
+)
 
 RATELIMIT_HEADERS = {
     "X-Discogs-Ratelimit": "60",
@@ -39,31 +45,6 @@ RATELIMIT_HEADERS = {
 GATEWAY_HTML = (
     "<html><head><title>502 Bad Gateway</title></head><body>nginx</body></html>"
 )
-
-# Transport failures a fresh attempt can cure, and ones that repeat on every attempt.
-TRANSIENT_CAUSES = [
-    httpx2.ConnectError("Connection refused"),
-    httpx2.ReadTimeout("Timed out reading response"),
-    httpx2.RemoteProtocolError("Server disconnected without sending a response."),
-]
-DETERMINISTIC_CAUSES = [
-    httpx2.ProxyError("407 Proxy Authentication Required"),
-    httpx2.UnsupportedProtocol("Request URL has an unsupported protocol"),
-    httpx2.LocalProtocolError("Illegal header value"),
-    httpx2.DecodingError("Error -3 while decompressing data"),
-    httpx2.TooManyRedirects("Exceeded maximum allowed redirects."),
-]
-
-
-def request_error_classes(
-    cls: type[httpx2.RequestError] = httpx2.RequestError,
-) -> list[type[httpx2.RequestError]]:
-    """*cls* and every ``httpx2`` subclass of it: each one the SDK maps."""
-    found = [cls]
-    for subclass in cls.__subclasses__():
-        if subclass.__module__.startswith("httpx2"):
-            found += request_error_classes(subclass)
-    return found
 
 
 @pytest.fixture
@@ -333,10 +314,6 @@ class TestHttpValidationErrorIsDistinctFromModelValidation:
         assert exc_info.value.status_code == 422
 
 
-def cause_id(cause: httpx2.RequestError) -> str:
-    return type(cause).__name__
-
-
 async def read_release(client: AsyncDiscogs) -> None:
     await client.releases.get(352665)
 
@@ -357,8 +334,9 @@ REQUESTS = [
 class TestConnectionErrorTransience:
     """``transient`` says whether a read failing the same way would be retried."""
 
-    @pytest.mark.parametrize("cause", TRANSIENT_CAUSES, ids=cause_id)
-    async def test_transient_causes(self, client, respx_mock, cause):
+    @pytest.mark.parametrize("case", TRANSIENT_CAUSES, ids=cause_id)
+    async def test_transient_causes(self, client, respx_mock, case):
+        cause = case.build()
         respx_mock.get("/releases/352665").mock(side_effect=cause)
 
         with pytest.raises(DiscogsConnectionError) as exc_info:
@@ -367,8 +345,9 @@ class TestConnectionErrorTransience:
         assert exc_info.value.transient is True
         assert exc_info.value.__cause__ is cause
 
-    @pytest.mark.parametrize("cause", DETERMINISTIC_CAUSES, ids=cause_id)
-    async def test_deterministic_causes(self, client, respx_mock, cause):
+    @pytest.mark.parametrize("case", DETERMINISTIC_CAUSES, ids=cause_id)
+    async def test_deterministic_causes(self, client, respx_mock, case):
+        cause = case.build()
         respx_mock.get("/releases/352665").mock(side_effect=cause)
 
         with pytest.raises(DiscogsConnectionError) as exc_info:
@@ -399,14 +378,14 @@ class TestConnectionErrorTransience:
         ids=["pickle", "copy", "deepcopy"],
     )
     @pytest.mark.parametrize(
-        ("cause", "transient"),
+        ("case", "transient"),
         [(TRANSIENT_CAUSES[0], True), (DETERMINISTIC_CAUSES[0], False)],
         ids=["transient", "deterministic"],
     )
     async def test_survives_pickle_and_copy(
-        self, client, respx_mock, round_trip, cause, transient
+        self, client, respx_mock, round_trip, case, transient
     ):
-        respx_mock.get("/releases/352665").mock(side_effect=cause)
+        respx_mock.get("/releases/352665").mock(side_effect=case.build())
 
         with pytest.raises(DiscogsConnectionError) as exc_info:
             await client.releases.get(352665)
