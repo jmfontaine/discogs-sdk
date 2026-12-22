@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from discogs_sdk._async._lazy import AsyncLazyResource
 from discogs_sdk._async._paginator import AsyncPage
-from discogs_sdk._async._resource import AsyncAPIResource
+from discogs_sdk._async._resource import AsyncAPIResource, UserScopedResource
 from discogs_sdk._base_client import path_segment
 from discogs_sdk.models.collection import (
     CollectionField,
@@ -218,11 +218,7 @@ class CollectionValueProxy(AsyncLazyResource[CollectionValue]):
     """Lazy collection valuation."""
 
 
-class CollectionFolders(AsyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class CollectionFolders(UserScopedResource):
     def _base_path(self) -> str:
         return f"/users/{path_segment(self._username)}/collection/folders"
 
@@ -276,11 +272,7 @@ class CollectionReleaseRef:
         )
 
 
-class CollectionReleases(AsyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class CollectionReleases(UserScopedResource):
     def get(self, release_id: int) -> CollectionReleaseRef:
         return CollectionReleaseRef(self._client, self._username, release_id)
 
@@ -288,11 +280,7 @@ class CollectionReleases(AsyncAPIResource):
 # --- Collection Fields ---
 
 
-class CollectionFields(AsyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class CollectionFields(UserScopedResource):
     async def list(self) -> builtins.list[CollectionField]:
         return await self._get_list(
             f"/users/{path_segment(self._username)}/collection/fields",
@@ -304,11 +292,7 @@ class CollectionFields(AsyncAPIResource):
 # --- Collection Value ---
 
 
-class CollectionValueResource(AsyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class CollectionValueResource(UserScopedResource):
     def get(self) -> CollectionValueProxy:
         return CollectionValueProxy(
             self._client,

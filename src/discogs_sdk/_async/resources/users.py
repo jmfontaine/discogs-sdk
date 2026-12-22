@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 from discogs_sdk._async._lazy import AsyncLazyResource
 from discogs_sdk._async._paginator import AsyncPage
-from discogs_sdk._async._resource import AsyncAPIResource
+from discogs_sdk._async._resource import AsyncAPIResource, UserScopedResource
 from discogs_sdk._async.resources.collection import Collection
 from discogs_sdk._async.resources.lists import UserLists
 from discogs_sdk._async.resources.wantlist import Wantlist
@@ -20,11 +20,7 @@ if TYPE_CHECKING:
     from discogs_sdk._async._client import AsyncDiscogs
 
 
-class UserUpdate(AsyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class UserUpdate(UserScopedResource):
     async def __call__(
         self,
         *,
@@ -54,11 +50,7 @@ class UserUpdate(AsyncAPIResource):
         return self._parse_response(response, User)
 
 
-class UserSubmissionArtists(AsyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class UserSubmissionArtists(UserScopedResource):
     def list(
         self,
         *,
@@ -75,11 +67,7 @@ class UserSubmissionArtists(AsyncAPIResource):
         )
 
 
-class UserSubmissionLabels(AsyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class UserSubmissionLabels(UserScopedResource):
     def list(
         self,
         *,
@@ -96,11 +84,7 @@ class UserSubmissionLabels(AsyncAPIResource):
         )
 
 
-class UserSubmissions(AsyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class UserSubmissions(UserScopedResource):
     def list(
         self,
         *,
@@ -125,11 +109,7 @@ class UserSubmissions(AsyncAPIResource):
         return UserSubmissionLabels(self._client, self._username)
 
 
-class UserContributions(AsyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class UserContributions(UserScopedResource):
     def list(
         self,
         *,
@@ -157,11 +137,7 @@ class UserContributions(AsyncAPIResource):
         )
 
 
-class UserInventory(AsyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class UserInventory(UserScopedResource):
     def list(
         self,
         *,

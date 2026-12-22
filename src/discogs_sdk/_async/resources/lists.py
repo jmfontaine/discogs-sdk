@@ -2,17 +2,13 @@ from __future__ import annotations
 
 from discogs_sdk._async._lazy import AsyncLazyResource
 from discogs_sdk._async._paginator import AsyncPage
-from discogs_sdk._async._resource import AsyncAPIResource
+from discogs_sdk._async._resource import AsyncAPIResource, UserScopedResource
 from discogs_sdk._base_client import path_segment
 from discogs_sdk.models.list_ import List_, ListSummary
 
 
-class UserLists(AsyncAPIResource):
+class UserLists(UserScopedResource):
     """User's lists: GET /users/{username}/lists (paginated)."""
-
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
 
     def list(
         self,

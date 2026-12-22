@@ -5,15 +5,11 @@ from __future__ import annotations
 
 from discogs_sdk._base_client import path_segment
 from discogs_sdk._sync._paginator import SyncPage
-from discogs_sdk._sync._resource import SyncAPIResource
+from discogs_sdk._sync._resource import UserScopedResource
 from discogs_sdk.models.wantlist import Want
 
 
-class Wantlist(SyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class Wantlist(UserScopedResource):
     def list(
         self, *, page: int | None = None, per_page: int | None = None
     ) -> SyncPage[Want]:
