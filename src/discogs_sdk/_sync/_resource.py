@@ -49,13 +49,9 @@ class SyncAPIResource:
         return response.content
 
     def _post(
-        self,
-        path: str,
-        *,
-        json: dict[str, Any] | None = None,
-        params: dict[str, Any] | None = None,
+        self, path: str, *, json: dict[str, Any] | None = None
     ) -> httpx2.Response:
-        return self._request("POST", path, json=json, params=params)
+        return self._request("POST", path, json=json)
 
     def _post_file(
         self, path: str, *, file_path: str | os.PathLike[str]
@@ -68,23 +64,10 @@ class SyncAPIResource:
             files={"upload": (p.name, data, "text/csv")},
         )
 
-    def _put(
-        self,
-        path: str,
-        *,
-        json: dict[str, Any] | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> httpx2.Response:
-        return self._request("PUT", path, json=json, params=params)
+    def _put(self, path: str, *, json: dict[str, Any] | None = None) -> httpx2.Response:
+        return self._request("PUT", path, json=json)
 
     def _request(
-        self,
-        method: str,
-        path: str,
-        *,
-        json: dict[str, Any] | None = None,
-        params: dict[str, Any] | None = None,
+        self, method: str, path: str, *, json: dict[str, Any] | None = None
     ) -> httpx2.Response:
-        return self._client._send(
-            method, self._client._build_url(path), json=json, params=params
-        )
+        return self._client._send(method, self._client._build_url(path), json=json)

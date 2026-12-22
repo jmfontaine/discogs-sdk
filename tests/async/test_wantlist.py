@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 
+import httpx2
 import pytest
 
+from discogs_sdk import AsyncDiscogs
 from discogs_sdk._exceptions import NotFoundError
 from discogs_sdk.models.wantlist import Want
 from tests.conftest import make_paginated_response, make_want
@@ -43,6 +45,17 @@ class TestWantlistCreate:
         assert request.method == "PUT"
         assert request.content == b""
         assert not request.url.params
+
+    async def test_create_keeps_injected_client_query_defaults(self, respx_mock):
+        route = respx_mock.put("/users/trent_reznor/wants/400027").respond(
+            201, json=make_want()
+        )
+        async with httpx2.AsyncClient(params={"client": "app"}) as custom:
+            client = AsyncDiscogs(token="test-token", http_client=custom)
+            await client.users.get("trent_reznor").wantlist.create(release_id=400027)
+        request = route.calls.last.request
+        assert dict(request.url.params) == {"client": "app"}
+        assert request.content == b""
 
 
 class TestWantlistUpdate:
