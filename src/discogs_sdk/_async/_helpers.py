@@ -93,8 +93,11 @@ async def releases_added_since(
 
     Raises:
         ValueError: An argument is invalid, before any request is sent.
-        TypeError: *since* is neither a ``date`` nor a ``datetime``, before any
-            request is sent.
+        TypeError: *since* is neither a ``date`` nor a ``datetime``, or
+            *max_requests* is neither ``None`` nor an ``int`` (a ``bool`` such as
+            ``True`` raises too), before any request is sent. A value below 1 is
+            checked first and raises ``ValueError`` whatever its type, so
+            ``False`` and ``0.5`` raise that instead.
         DiscogsError: The search results are not sorted by ``date_added``,
             newest first. Errors from the requests themselves propagate as
             they do from the methods sending them.

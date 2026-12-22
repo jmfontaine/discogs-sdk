@@ -23,6 +23,11 @@ from discogs_sdk import (
 from tests.conftest import make_release
 
 URL = "https://api.discogs.com/releases/352665"
+RATE_HEADERS = {
+    "X-Discogs-Ratelimit": "60",
+    "X-Discogs-Ratelimit-Used": "1",
+    "X-Discogs-Ratelimit-Remaining": "59",
+}
 
 
 def _sends(events: list[RequestEvent]) -> int:
@@ -309,6 +314,139 @@ class TestScopes:
         refused = [e for e in errors if isinstance(e, RequestBudgetExhaustedError)]
         assert len(refused) == 3
         assert route.call_count == 3 == budget.used == _sends(events)
+
+
+class TestInterruption:
+    def test_an_interrupted_send_emits_one_event_matching_used(self, client, events):
+        with (
+            patch.object(client._http_client, "send", side_effect=KeyboardInterrupt),
+            client.request_budget(5) as budget,
+            pytest.raises(KeyboardInterrupt),
+        ):
+            client._send("GET", URL)
+
+        assert budget.used == 1
+        assert [
+            (e.source, e.url, e.status_code, e.attempts, e.error) for e in events
+        ] == [("network", URL, None, 1, "KeyboardInterrupt")]
+
+    def test_an_interrupted_retry_wait_emits_one_event_matching_used(
+        self, client, respx_mock, events
+    ):
+        respx_mock.get("/releases/352665").mock(side_effect=_answers(503))
+
+        with (
+            patch("time.sleep", side_effect=KeyboardInterrupt),
+            client.request_budget(5) as budget,
+            pytest.raises(KeyboardInterrupt),
+        ):
+            client._send("GET", URL)
+
+        assert budget.used == 1
+        assert [(e.status_code, e.attempts, e.error) for e in events] == [
+            (503, 1, "KeyboardInterrupt")
+        ]
+
+    def test_interrupted_work_after_the_response_emits_one_event(
+        self, client, respx_mock, events
+    ):
+        respx_mock.get("/releases/352665").mock(
+            return_value=respx.MockResponse(
+                200,
+                json=make_release(),
+                headers={
+                    "X-Discogs-Ratelimit": "60",
+                    "X-Discogs-Ratelimit-Used": "1",
+                    "X-Discogs-Ratelimit-Remaining": "59",
+                },
+            )
+        )
+
+        def parse(body):
+            raise KeyboardInterrupt
+
+        with client.request_budget(5) as budget, pytest.raises(KeyboardInterrupt):
+            client._send("GET", URL, parse=parse)
+
+        assert budget.used == 1
+        [event] = events
+        assert (event.status_code, event.attempts, event.error) == (
+            200,
+            1,
+            "KeyboardInterrupt",
+        )
+        assert event.ratelimit is not None
+
+    def test_a_failure_the_sdk_does_not_handle_emits_one_event(self, respx_mock):
+        events: list[RequestEvent] = []
+
+        def refuse(response: httpx2.Response) -> None:
+            response.raise_for_status()
+
+        client = Discogs(
+            token="test-token",
+            on_request=events.append,
+            http_client=httpx2.Client(event_hooks={"response": [refuse]}),
+        )
+        respx_mock.get("/releases/352665").mock(
+            return_value=respx.MockResponse(404, json={}, headers=RATE_HEADERS)
+        )
+
+        with (
+            client.request_budget(5) as budget,
+            pytest.raises(httpx2.HTTPStatusError),
+        ):
+            client._send("GET", URL)
+
+        assert budget.used == 1
+        [event] = events
+        assert (event.url, event.status_code, event.attempts, event.error) == (
+            URL,
+            404,
+            1,
+            "HTTPStatusError",
+        )
+        assert event.ratelimit is not None
+        assert client.ratelimit == event.ratelimit
+
+    def test_the_interruption_wins_over_a_failing_callback(self, respx_mock):
+        def on_request(event: RequestEvent) -> None:
+            raise RuntimeError("callback")
+
+        client = Discogs(token="test-token", on_request=on_request)
+
+        with (
+            patch.object(client._http_client, "send", side_effect=KeyboardInterrupt),
+            pytest.raises(KeyboardInterrupt) as raised,
+            client.request_budget(5),
+        ):
+            client._send("GET", URL)
+
+        assert isinstance(raised.value.__context__, RuntimeError)
+
+    def test_without_a_budget_an_interrupted_call_emits_nothing(self, client, events):
+        with (
+            patch.object(client._http_client, "send", side_effect=KeyboardInterrupt),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            client._send("GET", URL)
+
+        assert events == []
+
+    def test_an_interrupt_from_the_callback_is_not_reported_twice(self, respx_mock):
+        calls: list[RequestEvent] = []
+
+        def on_request(event: RequestEvent) -> None:
+            calls.append(event)
+            raise KeyboardInterrupt
+
+        client = Discogs(token="test-token", on_request=on_request)
+        respx_mock.get("/releases/352665").mock(side_effect=_answers(200))
+
+        with client.request_budget(5), pytest.raises(KeyboardInterrupt):
+            client._send("GET", URL)
+
+        assert [e.error for e in calls] == [None]
 
 
 class TestArguments:

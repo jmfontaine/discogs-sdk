@@ -46,6 +46,7 @@ from discogs_sdk._budget import (
     budget_scope,
     charge_attempt,
     exhausted_budget,
+    open_budgets,
 )
 from discogs_sdk._cache import (
     MemoryCache,
@@ -182,7 +183,10 @@ class AsyncDiscogs(BaseClient):
                 made the request, so keep it cheap and never block in it.
                 Concurrent requests report in completion order, and from several
                 threads the callback can run in several of them at once.
-                Exceptions it raises propagate unchanged.
+                Exceptions it raises propagate unchanged, except while it reports
+                a call inside a request budget ended by a cancellation, an
+                interrupt or another exception the SDK does not handle: that one
+                propagates instead.
             pace_requests: Wait before the next network attempt while the rate
                 limit is spent. A response reporting no remaining allowance
                 opens a 60-second window, and a 429 one for its usable
@@ -431,307 +435,400 @@ class AsyncDiscogs(BaseClient):
         last_status: int | None = None
         last_elapsed_ms = lookup_ms
         last_ratelimit: RateLimit | None = None
-        for attempt in range(self.max_retries + 1):
-            # One wait covers both the retry delay and the pacing window. The
-            # window is checked again after each wait, since a response to another
-            # call may have extended it meanwhile; the retry delay is waited once.
-            while (paced := self._pacing_wait()) or delay is not None:
-                if exhausted_budget(self._budget_key) is not None:
-                    break  # Refused below: no wait for an attempt never sent.
-                wait = max(delay or 0.0, paced)
-                if paced > (delay or 0.0):
+        # Attempts charged so far, whether this call's event has been emitted, and
+        # whether an attempt is in flight: what an interrupted call reports.
+        attempts = 0
+        stored = False
+        observed = False
+        in_flight = False
+        t0 = 0.0
+        try:
+            for attempt in range(self.max_retries + 1):
+                # One wait covers both the retry delay and the pacing window. The
+                # window is checked again after each wait, since a response to
+                # another call may have extended it meanwhile; the retry delay is
+                # waited once.
+                while (paced := self._pacing_wait()) or delay is not None:
+                    if exhausted_budget(self._budget_key) is not None:
+                        break  # Refused below: no wait for an attempt never sent.
+                    wait = max(delay or 0.0, paced)
+                    if paced > (delay or 0.0):
+                        logger.info(
+                            "Pacing %s %s: the rate limit is spent, waiting %.1fs",
+                            method,
+                            url,
+                            wait,
+                        )
+                    if True:  # ASYNC
+                        await asyncio.sleep(wait)
+                    else:
+                        time.sleep(wait)
+                    delay = None
+                if self._uses_oauth:
+                    # A nonce is single-use and the timestamp ages with every retry
+                    # delay, so each attempt is signed afresh just before it is sent.
+                    # build_kwargs["headers"] is this same dict.
+                    headers["Authorization"] = self._build_oauth_header_for_request()
+                request = self._http_client.build_request(method, url, **build_kwargs)
+                logger.debug("HTTP request: %s %s", method, url)
+                # Charged after any wait and after the request is built, just before
+                # the send: an attempt a budget cannot afford is never sent, and an
+                # interrupted wait or a body that cannot be encoded spends nothing.
+                refusing = charge_attempt(self._budget_key)
+                if refusing is not None:
+                    if attempt == 0:
+                        last_url = str(request.url)
                     logger.info(
-                        "Pacing %s %s: the rate limit is spent, waiting %.1fs",
+                        "Request budget of %d attempts refused %s %s after %d attempt(s)",
+                        refusing.limit,
                         method,
                         url,
-                        wait,
+                        attempt,
                     )
-                if True:  # ASYNC
-                    await asyncio.sleep(wait)
-                else:
-                    time.sleep(wait)
-                delay = None
-            if self._uses_oauth:
-                # A nonce is single-use and the timestamp ages with every retry
-                # delay, so each attempt is signed afresh just before it is sent.
-                # build_kwargs["headers"] is this same dict.
-                headers["Authorization"] = self._build_oauth_header_for_request()
-            request = self._http_client.build_request(method, url, **build_kwargs)
-            # Charged after any wait and after the request is built, just before
-            # the send: an attempt a budget cannot afford is never sent, and an
-            # interrupted wait or a body that cannot be encoded spends nothing.
-            refusing = charge_attempt(self._budget_key)
-            if refusing is not None:
-                if attempt == 0:
-                    last_url = str(request.url)
-                logger.info(
-                    "Request budget of %d attempts refused %s %s after %d attempt(s)",
-                    refusing.limit,
+                    observed = True  # _refuse() emits the call's event
+                    raise self._refuse(
+                        refusing,
+                        method=method,
+                        url=last_url,
+                        attempts=attempt,
+                        status_code=last_status,
+                        elapsed_ms=last_elapsed_ms,
+                        ratelimit=last_ratelimit,
+                    ) from retried_failure(failed)
+                # Nothing that can fail runs between the charge and the send.
+                attempts = attempt + 1
+                failed = None
+                # The attempt in flight, until it ends.
+                last_url = str(request.url)
+                last_status = None
+                last_ratelimit = None
+                # Unaffected by system clock adjustments (NTP, DST).
+                t0 = time.monotonic()
+                in_flight = True
+                try:
+                    response = await self._http_client.send(request, **send_kwargs)
+                except httpx2.RequestError as exc:
+                    in_flight = False
+                    elapsed_ms = (time.monotonic() - t0) * 1000
+                    failure = connection_error(exc)
+                    if attempt == self.max_retries or not may_retry_transport_error(
+                        method, exc
+                    ):
+                        logger.debug(
+                            "HTTP connection error after %.0fms: %s", elapsed_ms, exc
+                        )
+                        # No response, but the call still gets its one event, with
+                        # every attempt counted, before the error leaves.
+                        observed = True
+                        self._observe(
+                            RequestEvent(
+                                method=method.upper(),
+                                url=failed_request_url(exc, url),
+                                status_code=None,
+                                source="network",
+                                elapsed_ms=elapsed_ms,
+                                attempts=attempt + 1,
+                                stored=False,
+                                ratelimit=None,
+                                error=type(failure).__name__,
+                            )
+                        )
+                        raise failure from exc
+                    failure.__cause__ = exc
+                    failed = failure
+                    last_url = failed_request_url(exc, url)
+                    last_elapsed_ms = elapsed_ms
+                    if exhausted_budget(self._budget_key) is not None:
+                        # Refused at the top of the loop, without waiting first.
+                        delay = None
+                        continue
+                    delay = self._retry_delay(attempt)
+                    logger.info(
+                        "Retrying %s %s (attempt %d/%d) after connection error "
+                        "(%.0fms), waiting %.1fs",
+                        method,
+                        url,
+                        attempt + 2,
+                        self.max_retries + 1,
+                        elapsed_ms,
+                        delay,
+                    )
+                    continue
+
+                in_flight = False
+                elapsed_ms = (time.monotonic() - t0) * 1000
+                ratelimit = self._record_ratelimit(response)
+                self._note_allowance(response)
+                last_url = str(response.request.url)
+                last_status = response.status_code
+                last_elapsed_ms = elapsed_ms
+                last_ratelimit = ratelimit
+                logger.debug(
+                    "HTTP response: %s %s -> %d (%.0fms)",
                     method,
                     url,
-                    attempt,
+                    response.status_code,
+                    elapsed_ms,
                 )
-                raise self._refuse(
-                    refusing,
-                    method=method,
-                    url=last_url,
-                    attempts=attempt,
-                    status_code=last_status,
-                    elapsed_ms=last_elapsed_ms,
-                    ratelimit=last_ratelimit,
-                ) from retried_failure(failed)
-            failed = None
-            logger.debug("HTTP request: %s %s", method, url)
-            t0 = time.monotonic()  # Unaffected by system clock adjustments (NTP, DST)
-            try:
-                response = await self._http_client.send(request, **send_kwargs)
-            except httpx2.RequestError as exc:
-                elapsed_ms = (time.monotonic() - t0) * 1000
-                failure = connection_error(exc)
-                if attempt == self.max_retries or not may_retry_transport_error(
-                    method, exc
-                ):
-                    logger.debug(
-                        "HTTP connection error after %.0fms: %s", elapsed_ms, exc
-                    )
-                    # No response, but the call still gets its one event, with
-                    # every attempt counted, before the error leaves.
+
+                retry_after = response.headers.get("Retry-After")
+                retryable = (
+                    may_retry_status(method, response.status_code)
+                    and attempt < self.max_retries
+                )
+                if retryable:
+                    server_wait = parse_retry_after(retry_after)
+                    if server_wait is not None and server_wait > MAX_RETRY_AFTER:
+                        logger.info(
+                            "Not retrying %s %s after status %d: Retry-After %.1fs "
+                            "exceeds the %.0fs cap, surfacing the response",
+                            method,
+                            url,
+                            response.status_code,
+                            server_wait,
+                            MAX_RETRY_AFTER,
+                        )
+                        retryable = False
+                if not retryable:
+                    success = 200 <= response.status_code < 300
+                    parse_error: Exception | None = None
+                    # Only a 2xx is returned to the caller, so only a 2xx is parsed:
+                    # any other status raises below instead.
+                    if parse is not None and success:
+                        try:
+                            parsed = parse(response.json())
+                        except Exception as exc:  # noqa: BLE001 - raised after the event
+                            parse_error = exc
+                    stored = False
+                    # A body that failed to parse would fail on every hit too, so only
+                    # one a later hit can use is stored.
+                    cache_headers: dict[str, str] | None = None
+                    if use_cache and success and parse_error is None:
+                        cache_headers = {
+                            k: v
+                            for k, v in response.headers.items()
+                            if k.lower() in _CACHED_HEADERS
+                        }
+                        if not all(
+                            k.isascii() and v.isascii()
+                            for k, v in cache_headers.items()
+                        ):
+                            # The cache keeps headers as decoded strings, and a hit is
+                            # rebuilt as a response from them, which encodes header
+                            # strings as ASCII, so this entry could never be served.
+                            # Not stored at all, rather than stored without the header.
+                            cache_headers = None
+                            logger.debug(
+                                "Not caching %s %s: a response header it keeps is not "
+                                "ASCII",
+                                method.upper(),
+                                response.request.url,
+                            )
+                    if cache_headers is not None:
+                        assert self._cache is not None  # narrowed by use_cache
+                        try:
+                            if True:  # ASYNC
+                                store = functools.partial(
+                                    store_unless_cleared,
+                                    self._cache,
+                                    generation,
+                                    cache_key,
+                                    response.status_code,
+                                    cache_headers,
+                                    response.content,
+                                )
+                                if not open_budgets(self._budget_key):
+                                    # Awaited before the event and the return, like
+                                    # the lookup.
+                                    stored = await asyncio.to_thread(store)
+                                else:
+                                    # A budgeted call's event reports what it stored,
+                                    # even when the task is cancelled meanwhile, so
+                                    # the store runs on a worker it then waits for.
+                                    # The copied context is what to_thread passes.
+                                    pending = (
+                                        asyncio.get_running_loop().run_in_executor(
+                                            None,
+                                            functools.partial(
+                                                contextvars.copy_context().run, store
+                                            ),
+                                        )
+                                    )
+                                    try:
+                                        await asyncio.wait((pending,))
+                                    except asyncio.CancelledError:
+                                        while not pending.done():
+                                            try:
+                                                await asyncio.wait((pending,))
+                                            except asyncio.CancelledError:
+                                                pass  # Raised once, below.
+                                        failure = pending.exception()
+                                        if failure is None:
+                                            stored = pending.result()
+                                        else:
+                                            logger.warning(
+                                                "Could not store the response to %s "
+                                                "%s in the cache: %s",
+                                                method.upper(),
+                                                response.request.url,
+                                                failure,
+                                            )
+                                        raise
+                                    stored = pending.result()
+                            else:
+                                stored = store_unless_cleared(
+                                    self._cache,
+                                    generation,
+                                    cache_key,
+                                    response.status_code,
+                                    cache_headers,
+                                    response.content,
+                                )
+                        except Exception as exc:  # noqa: BLE001 - any ResponseCache
+                            # The response is good, so a store the cache could not make
+                            # is logged, never raised, and the event reports nothing
+                            # stored.
+                            logger.warning(
+                                "Could not store the response to %s %s in the cache: %s",
+                                method.upper(),
+                                response.request.url,
+                                exc,
+                            )
+                        else:
+                            if not stored:
+                                logger.debug(
+                                    "Not caching %s %s: the cache was cleared while the "
+                                    "request was in flight",
+                                    method.upper(),
+                                    response.request.url,
+                                )
+                    if (
+                        self._cache is not None
+                        and method.upper() in _WRITE_METHODS
+                        and 200 <= response.status_code < 300
+                    ):
+                        # Any cached read may now be stale: the written URL, list pages,
+                        # query variants, other representations. So the whole cache
+                        # goes, also under no_cache(), which skips reads and stores but
+                        # must not leave stale entries behind. The write has already
+                        # happened, so a failing clear is logged, never raised.
+                        if True:  # ASYNC
+                            cancelled: asyncio.CancelledError | None = None
+                        try:
+                            if True:  # ASYNC
+                                # The write is done, so its clear finishes before this
+                                # call ends, even when the task is cancelled while the
+                                # clear waits for a worker: left running, it could reach
+                                # a cache close() has closed. The cancellation is raised
+                                # once the clear is over. A future, not a task, so that
+                                # cancelling every task at loop shutdown skips no clear;
+                                # the copied context is what to_thread would pass.
+                                clear = asyncio.get_running_loop().run_in_executor(
+                                    None,
+                                    functools.partial(
+                                        contextvars.copy_context().run,
+                                        clear_fenced,
+                                        self._cache,
+                                    ),
+                                )
+                                while not clear.done():
+                                    try:
+                                        await asyncio.wait((clear,))
+                                    except asyncio.CancelledError as exc:
+                                        cancelled = exc
+                                try:
+                                    clear.result()
+                                except asyncio.CancelledError as exc:
+                                    # Raised by the backend, not delivered to this task:
+                                    # a failed clear like any other.
+                                    raise RuntimeError(
+                                        "the clear was cancelled"
+                                    ) from exc
+                            else:
+                                clear_fenced(self._cache)
+                        except Exception as exc:  # noqa: BLE001 - any ResponseCache
+                            logger.warning(
+                                "Could not clear the response cache after %s %s: %s",
+                                method.upper(),
+                                url,
+                                exc,
+                            )
+                        if True:  # ASYNC
+                            if cancelled is not None:
+                                raise cancelled
+                    # Emitted before the error boundary so the event exists even when
+                    # the call raises.
+                    observed = True
                     self._observe(
                         RequestEvent(
                             method=method.upper(),
-                            url=failed_request_url(exc, url),
-                            status_code=None,
+                            url=str(response.request.url),
+                            status_code=response.status_code,
                             source="network",
                             elapsed_ms=elapsed_ms,
                             attempts=attempt + 1,
-                            stored=False,
-                            ratelimit=None,
-                            error=type(failure).__name__,
+                            stored=stored,
+                            ratelimit=ratelimit,
                         )
                     )
-                    raise failure from exc
-                failure.__cause__ = exc
-                failed = failure
-                last_url = failed_request_url(exc, url)
-                last_status = None
-                last_elapsed_ms = elapsed_ms
-                last_ratelimit = None
+                    if parse_error is not None:
+                        raise parse_error
+                    # The retry policy is done deciding: this is the final response,
+                    # so map failures here, before any endpoint parses the body.
+                    raise_for_response(response)
+                    return response if parse is None else parsed
+
+                failed = response
                 if exhausted_budget(self._budget_key) is not None:
                     # Refused at the top of the loop, without waiting first.
                     delay = None
                     continue
-                delay = self._retry_delay(attempt)
+                delay = self._retry_delay(attempt, retry_after=retry_after)
                 logger.info(
-                    "Retrying %s %s (attempt %d/%d) after connection error "
-                    "(%.0fms), waiting %.1fs",
+                    "Retrying %s %s (attempt %d/%d) after status %d, waiting %.1fs",
                     method,
                     url,
                     attempt + 2,
                     self.max_retries + 1,
-                    elapsed_ms,
+                    response.status_code,
                     delay,
                 )
-                continue
 
-            elapsed_ms = (time.monotonic() - t0) * 1000
-            ratelimit = self._record_ratelimit(response)
-            self._note_allowance(response)
-            logger.debug(
-                "HTTP response: %s %s -> %d (%.0fms)",
-                method,
-                url,
-                response.status_code,
-                elapsed_ms,
-            )
-
-            retry_after = response.headers.get("Retry-After")
-            retryable = (
-                may_retry_status(method, response.status_code)
-                and attempt < self.max_retries
-            )
-            if retryable:
-                server_wait = parse_retry_after(retry_after)
-                if server_wait is not None and server_wait > MAX_RETRY_AFTER:
-                    logger.info(
-                        "Not retrying %s %s after status %d: Retry-After %.1fs "
-                        "exceeds the %.0fs cap, surfacing the response",
-                        method,
-                        url,
-                        response.status_code,
-                        server_wait,
-                        MAX_RETRY_AFTER,
+            raise AssertionError("unreachable")
+        except BaseException as exc:
+            # A call ended any other way (cancelled, interrupted, or by an
+            # exception the SDK does not handle) after spending attempts from a
+            # request budget still gets its one event, so the attempts of a
+            # budget's events add up to what it charged. Without a budget, or
+            # before the first attempt, it emits none, as before.
+            if attempts and not observed and open_budgets(self._budget_key):
+                if in_flight:
+                    last_elapsed_ms = (time.monotonic() - t0) * 1000
+                    if isinstance(exc, httpx2.HTTPStatusError):
+                        # A response hook of an injected client refused the
+                        # response, which still describes the attempt.
+                        last_url = str(exc.request.url)
+                        last_status = exc.response.status_code
+                        last_ratelimit = self._record_ratelimit(exc.response)
+                try:
+                    self._observe(
+                        RequestEvent(
+                            method=method.upper(),
+                            url=last_url,
+                            status_code=last_status,
+                            source="network",
+                            elapsed_ms=last_elapsed_ms,
+                            attempts=attempts,
+                            stored=stored,
+                            ratelimit=last_ratelimit,
+                            error=type(exc).__name__,
+                        )
                     )
-                    retryable = False
-            if not retryable:
-                success = 200 <= response.status_code < 300
-                parse_error: Exception | None = None
-                # Only a 2xx is returned to the caller, so only a 2xx is parsed:
-                # any other status raises below instead.
-                if parse is not None and success:
-                    try:
-                        parsed = parse(response.json())
-                    except Exception as exc:  # noqa: BLE001 - raised after the event
-                        parse_error = exc
-                stored = False
-                # A body that failed to parse would fail on every hit too, so only
-                # one a later hit can use is stored.
-                cache_headers: dict[str, str] | None = None
-                if use_cache and success and parse_error is None:
-                    cache_headers = {
-                        k: v
-                        for k, v in response.headers.items()
-                        if k.lower() in _CACHED_HEADERS
-                    }
-                    if not all(
-                        k.isascii() and v.isascii() for k, v in cache_headers.items()
-                    ):
-                        # The cache keeps headers as decoded strings, and a hit is
-                        # rebuilt as a response from them, which encodes header
-                        # strings as ASCII, so this entry could never be served.
-                        # Not stored at all, rather than stored without the header.
-                        cache_headers = None
-                        logger.debug(
-                            "Not caching %s %s: a response header it keeps is not "
-                            "ASCII",
-                            method.upper(),
-                            response.request.url,
-                        )
-                if cache_headers is not None:
-                    assert self._cache is not None  # narrowed by use_cache
-                    try:
-                        if True:  # ASYNC
-                            # Awaited before the event and the return, like the
-                            # lookup.
-                            stored = await asyncio.to_thread(
-                                store_unless_cleared,
-                                self._cache,
-                                generation,
-                                cache_key,
-                                response.status_code,
-                                cache_headers,
-                                response.content,
-                            )
-                        else:
-                            stored = store_unless_cleared(
-                                self._cache,
-                                generation,
-                                cache_key,
-                                response.status_code,
-                                cache_headers,
-                                response.content,
-                            )
-                    except Exception as exc:  # noqa: BLE001 - any ResponseCache
-                        # The response is good, so a store the cache could not make
-                        # is logged, never raised, and the event reports nothing
-                        # stored.
-                        logger.warning(
-                            "Could not store the response to %s %s in the cache: %s",
-                            method.upper(),
-                            response.request.url,
-                            exc,
-                        )
-                    else:
-                        if not stored:
-                            logger.debug(
-                                "Not caching %s %s: the cache was cleared while the "
-                                "request was in flight",
-                                method.upper(),
-                                response.request.url,
-                            )
-                if (
-                    self._cache is not None
-                    and method.upper() in _WRITE_METHODS
-                    and 200 <= response.status_code < 300
-                ):
-                    # Any cached read may now be stale: the written URL, list pages,
-                    # query variants, other representations. So the whole cache
-                    # goes, also under no_cache(), which skips reads and stores but
-                    # must not leave stale entries behind. The write has already
-                    # happened, so a failing clear is logged, never raised.
-                    if True:  # ASYNC
-                        cancelled: asyncio.CancelledError | None = None
-                    try:
-                        if True:  # ASYNC
-                            # The write is done, so its clear finishes before this
-                            # call ends, even when the task is cancelled while the
-                            # clear waits for a worker: left running, it could reach
-                            # a cache close() has closed. The cancellation is raised
-                            # once the clear is over. A future, not a task, so that
-                            # cancelling every task at loop shutdown skips no clear;
-                            # the copied context is what to_thread would pass.
-                            clear = asyncio.get_running_loop().run_in_executor(
-                                None,
-                                functools.partial(
-                                    contextvars.copy_context().run,
-                                    clear_fenced,
-                                    self._cache,
-                                ),
-                            )
-                            while not clear.done():
-                                try:
-                                    await asyncio.wait((clear,))
-                                except asyncio.CancelledError as exc:
-                                    cancelled = exc
-                            try:
-                                clear.result()
-                            except asyncio.CancelledError as exc:
-                                # Raised by the backend, not delivered to this task:
-                                # a failed clear like any other.
-                                raise RuntimeError("the clear was cancelled") from exc
-                        else:
-                            clear_fenced(self._cache)
-                    except Exception as exc:  # noqa: BLE001 - any ResponseCache
-                        logger.warning(
-                            "Could not clear the response cache after %s %s: %s",
-                            method.upper(),
-                            url,
-                            exc,
-                        )
-                    if True:  # ASYNC
-                        if cancelled is not None:
-                            raise cancelled
-                # Emitted before the error boundary so the event exists even when
-                # the call raises.
-                self._observe(
-                    RequestEvent(
-                        method=method.upper(),
-                        url=str(response.request.url),
-                        status_code=response.status_code,
-                        source="network",
-                        elapsed_ms=elapsed_ms,
-                        attempts=attempt + 1,
-                        stored=stored,
-                        ratelimit=ratelimit,
-                    )
-                )
-                if parse_error is not None:
-                    raise parse_error
-                # The retry policy is done deciding: this is the final response,
-                # so map failures here, before any endpoint parses the body.
-                raise_for_response(response)
-                return response if parse is None else parsed
-
-            failed = response
-            last_url = str(response.request.url)
-            last_status = response.status_code
-            last_elapsed_ms = elapsed_ms
-            last_ratelimit = ratelimit
-            if exhausted_budget(self._budget_key) is not None:
-                # Refused at the top of the loop, without waiting first.
-                delay = None
-                continue
-            delay = self._retry_delay(attempt, retry_after=retry_after)
-            logger.info(
-                "Retrying %s %s (attempt %d/%d) after status %d, waiting %.1fs",
-                method,
-                url,
-                attempt + 2,
-                self.max_retries + 1,
-                response.status_code,
-                delay,
-            )
-
-        raise AssertionError("unreachable")
+                except BaseException:  # noqa: BLE001 - whatever the callback raises
+                    # The call's own ending wins over a callback failing to
+                    # report it; the failure stays on it as __context__.
+                    raise exc
+            raise
 
     # --- Cache ---
 

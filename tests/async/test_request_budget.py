@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from unittest.mock import AsyncMock, patch
 
 import httpx2
@@ -18,9 +19,15 @@ from discogs_sdk import (
     RequestBudgetExhaustedError,
     RequestEvent,
 )
+from discogs_sdk._cache import store_unless_cleared
 from tests.conftest import make_release
 
 URL = "https://api.discogs.com/releases/352665"
+RATE_HEADERS = {
+    "X-Discogs-Ratelimit": "60",
+    "X-Discogs-Ratelimit-Used": "1",
+    "X-Discogs-Ratelimit-Remaining": "59",
+}
 
 
 def _sends(events: list[RequestEvent]) -> int:
@@ -329,6 +336,204 @@ class TestScopes:
         assert (await first).used == 1
         assert second.used == 0
         assert route.call_count == 1
+
+
+class TestInterruption:
+    async def test_an_interrupted_send_emits_one_event_matching_used(
+        self, client, events
+    ):
+        started = asyncio.Event()
+
+        async def send(*args, **kwargs):
+            started.set()
+            await asyncio.Event().wait()  # until cancelled
+
+        with patch.object(client._http_client, "send", side_effect=send):
+            async with client.request_budget(5) as budget:
+                task = asyncio.create_task(client._send("GET", URL))
+                await asyncio.wait_for(started.wait(), timeout=5)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+
+        assert budget.used == 1
+        assert [
+            (e.source, e.url, e.status_code, e.attempts, e.error) for e in events
+        ] == [("network", URL, None, 1, "CancelledError")]
+
+    async def test_an_interrupted_retry_wait_emits_one_event_matching_used(
+        self, client, respx_mock, events
+    ):
+        respx_mock.get("/releases/352665").mock(side_effect=_answers(503))
+
+        with patch("asyncio.sleep", new=AsyncMock(side_effect=asyncio.CancelledError)):
+            async with client.request_budget(5) as budget:
+                with pytest.raises(asyncio.CancelledError):
+                    await client._send("GET", URL)
+
+        assert budget.used == 1
+        assert [(e.status_code, e.attempts, e.error) for e in events] == [
+            (503, 1, "CancelledError")
+        ]
+
+    async def test_interrupted_work_after_the_response_emits_one_event(
+        self, client, respx_mock, events
+    ):
+        respx_mock.get("/releases/352665").mock(
+            return_value=respx.MockResponse(
+                200,
+                json=make_release(),
+                headers={
+                    "X-Discogs-Ratelimit": "60",
+                    "X-Discogs-Ratelimit-Used": "1",
+                    "X-Discogs-Ratelimit-Remaining": "59",
+                },
+            )
+        )
+
+        def parse(body):
+            raise asyncio.CancelledError
+
+        async with client.request_budget(5) as budget:
+            with pytest.raises(asyncio.CancelledError):
+                await client._send("GET", URL, parse=parse)
+
+        assert budget.used == 1
+        [event] = events
+        assert (event.status_code, event.attempts, event.error) == (
+            200,
+            1,
+            "CancelledError",
+        )
+        assert event.ratelimit is not None
+
+    async def test_a_failure_the_sdk_does_not_handle_emits_one_event(self, respx_mock):
+        events: list[RequestEvent] = []
+
+        async def refuse(response: httpx2.Response) -> None:
+            response.raise_for_status()
+
+        client = AsyncDiscogs(
+            token="test-token",
+            on_request=events.append,
+            http_client=httpx2.AsyncClient(event_hooks={"response": [refuse]}),
+        )
+        respx_mock.get("/releases/352665").mock(
+            return_value=respx.MockResponse(404, json={}, headers=RATE_HEADERS)
+        )
+
+        async with client.request_budget(5) as budget:
+            with pytest.raises(httpx2.HTTPStatusError):
+                await client._send("GET", URL)
+
+        assert budget.used == 1
+        [event] = events
+        assert (event.url, event.status_code, event.attempts, event.error) == (
+            URL,
+            404,
+            1,
+            "HTTPStatusError",
+        )
+        assert event.ratelimit is not None
+        assert client.ratelimit == event.ratelimit
+
+    async def test_the_interruption_wins_over_a_failing_callback(self, respx_mock):
+        def on_request(event: RequestEvent) -> None:
+            raise RuntimeError("callback")
+
+        client = AsyncDiscogs(token="test-token", on_request=on_request)
+
+        with (
+            patch.object(
+                client._http_client, "send", side_effect=asyncio.CancelledError
+            ),
+            pytest.raises(asyncio.CancelledError) as raised,
+        ):
+            async with client.request_budget(5):
+                await client._send("GET", URL)
+
+        assert isinstance(raised.value.__context__, RuntimeError)
+
+    async def test_a_store_under_way_is_reported_when_cancelled(self, respx_mock):
+        events: list[RequestEvent] = []
+        client = AsyncDiscogs(token="test-token", cache=True, on_request=events.append)
+        respx_mock.get("/releases/352665").mock(side_effect=_answers(200))
+        entered = threading.Event()
+        release = threading.Event()
+
+        def store(*args):
+            entered.set()
+            release.wait(5)
+            return store_unless_cleared(*args)
+
+        with patch("discogs_sdk._async._client.store_unless_cleared", store):
+            async with client.request_budget(5) as budget:
+                task = asyncio.create_task(client._send("GET", URL))
+                assert await asyncio.to_thread(entered.wait, 5)
+                task.cancel()
+                release.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+
+        assert budget.used == 1
+        assert [(e.stored, e.error) for e in events] == [(True, "CancelledError")]
+        await client.close()
+
+    async def test_a_store_failing_while_cancelled_is_logged(self, respx_mock, caplog):
+        events: list[RequestEvent] = []
+        client = AsyncDiscogs(token="test-token", cache=True, on_request=events.append)
+        respx_mock.get("/releases/352665").mock(side_effect=_answers(200))
+        entered = threading.Event()
+        release = threading.Event()
+
+        def store(*args):
+            entered.set()
+            release.wait(5)
+            raise RuntimeError("disk full")
+
+        with patch("discogs_sdk._async._client.store_unless_cleared", store):
+            async with client.request_budget(5):
+                task = asyncio.create_task(client._send("GET", URL))
+                assert await asyncio.to_thread(entered.wait, 5)
+                task.cancel()
+                release.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+
+        assert [(e.stored, e.error) for e in events] == [(False, "CancelledError")]
+        assert "disk full" in caplog.text
+        await client.close()
+
+    async def test_without_a_budget_an_interrupted_call_emits_nothing(
+        self, client, events
+    ):
+        with (
+            patch.object(
+                client._http_client, "send", side_effect=asyncio.CancelledError
+            ),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            await client._send("GET", URL)
+
+        assert events == []
+
+    async def test_an_interrupt_from_the_callback_is_not_reported_twice(
+        self, respx_mock
+    ):
+        calls: list[RequestEvent] = []
+
+        def on_request(event: RequestEvent) -> None:
+            calls.append(event)
+            raise asyncio.CancelledError
+
+        client = AsyncDiscogs(token="test-token", on_request=on_request)
+        respx_mock.get("/releases/352665").mock(side_effect=_answers(200))
+
+        async with client.request_budget(5):
+            with pytest.raises(asyncio.CancelledError):
+                await client._send("GET", URL)
+
+        assert [e.error for e in calls] == [None]
 
 
 class TestArguments:
