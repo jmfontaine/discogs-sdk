@@ -36,8 +36,9 @@ untouched, unless:
 
 - `# ASYNC` is on the `if True:` line, and `_async/` has no other `if True:`
 - A directive that is the only statement in the body of a function, class or other compound statement has an `else`
-- A docstring both clients share has no `async def`, `async with`, `async for` or `await` in its prose (code samples
-  may use them); word it so it holds for both
+- A docstring both clients share has no `async def`, `async with`, `async for` or `await` in its prose; word it so it
+  holds for both. Only code samples may use them: literal blocks (after `::`), doctest lines and double-backtick inline
+  literals. Markdown fences and single backticks do not count
 
 Where the clients need different docstrings, follow the docstring with a directive whose `else` holds only the sync
 one:
@@ -128,7 +129,7 @@ How to run the tests is in [CONTRIBUTING.md](CONTRIBUTING.md#testing). The invar
 
 - Mock HTTP with the `respx_mock` fixture from [`tests/conftest.py`](tests/conftest.py) (routes relative to
   `BASE_URL`); never redefine it per file. A test that needs its own router, or one with `assert_all_called=False`,
-  enters `mock_router(...)` from the same file, never `respx.mock`
+  enters `mock_router(...)` from `tests/conftest.py`, never `respx.mock`
 - Every router must pass `using="httpcore2"`, which `mock_router` does. Outside pytest (an ad-hoc script, a REPL), also
   `import pytest_httpx2` before `respx.mock(using="httpcore2")`. Miss either and respx silently patches nothing, so
   requests reach the real API. Inside pytest, an autouse fixture aborts the run before the first test when the
