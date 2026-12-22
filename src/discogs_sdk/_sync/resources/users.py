@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from discogs_sdk._base_client import path_segment
 from discogs_sdk._sync._lazy import LazyResource
 from discogs_sdk._sync._paginator import SyncPage
-from discogs_sdk._sync._resource import SyncAPIResource
+from discogs_sdk._sync._resource import SyncAPIResource, UserScopedResource
 from discogs_sdk._sync.resources.collection import Collection
 from discogs_sdk._sync.resources.lists import UserLists
 from discogs_sdk._sync.resources.wantlist import Wantlist
@@ -24,11 +24,7 @@ if TYPE_CHECKING:
     from discogs_sdk._sync._client import Discogs
 
 
-class UserUpdate(SyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class UserUpdate(UserScopedResource):
     def __call__(
         self,
         *,
@@ -58,11 +54,7 @@ class UserUpdate(SyncAPIResource):
         return self._parse_response(response, User)
 
 
-class UserSubmissionArtists(SyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class UserSubmissionArtists(UserScopedResource):
     def list(
         self, *, page: int | None = None, per_page: int | None = None
     ) -> SyncPage[Artist]:
@@ -76,11 +68,7 @@ class UserSubmissionArtists(SyncAPIResource):
         )
 
 
-class UserSubmissionLabels(SyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class UserSubmissionLabels(UserScopedResource):
     def list(
         self, *, page: int | None = None, per_page: int | None = None
     ) -> SyncPage[Label]:
@@ -94,11 +82,7 @@ class UserSubmissionLabels(SyncAPIResource):
         )
 
 
-class UserSubmissions(SyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class UserSubmissions(UserScopedResource):
     def list(
         self, *, page: int | None = None, per_page: int | None = None
     ) -> SyncPage[Release]:
@@ -120,11 +104,7 @@ class UserSubmissions(SyncAPIResource):
         return UserSubmissionLabels(self._client, self._username)
 
 
-class UserContributions(SyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class UserContributions(UserScopedResource):
     def list(
         self,
         *,
@@ -152,11 +132,7 @@ class UserContributions(SyncAPIResource):
         )
 
 
-class UserInventory(SyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class UserInventory(UserScopedResource):
     def list(
         self,
         *,

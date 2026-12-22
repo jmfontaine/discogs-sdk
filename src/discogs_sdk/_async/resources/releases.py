@@ -4,7 +4,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, overload
 
 from discogs_sdk._async._lazy import AsyncLazyResource
-from discogs_sdk._async._resource import AsyncAPIResource
+from discogs_sdk._async._resource import AsyncAPIResource, ReleaseScopedResource
 from discogs_sdk._base_client import path_segment
 from discogs_sdk.models._common import CurrencyCode
 from discogs_sdk.models.release import (
@@ -40,11 +40,7 @@ class MarketplaceReleaseStatsProxy(AsyncLazyResource[MarketplaceReleaseStats]):
     """Lazy marketplace statistics for a release."""
 
 
-class ReleaseRating(AsyncAPIResource):
-    def __init__(self, client, release_id: int) -> None:
-        super().__init__(client)
-        self._release_id = release_id
-
+class ReleaseRating(ReleaseScopedResource):
     @overload
     def get(self) -> CommunityRatingProxy: ...
 
@@ -86,11 +82,7 @@ class ReleaseRating(AsyncAPIResource):
         )
 
 
-class ReleaseStatsResource(AsyncAPIResource):
-    def __init__(self, client, release_id: int) -> None:
-        super().__init__(client)
-        self._release_id = release_id
-
+class ReleaseStatsResource(ReleaseScopedResource):
     def get(self) -> ReleaseStatsProxy:
         return ReleaseStatsProxy(
             self._client,
@@ -99,11 +91,7 @@ class ReleaseStatsResource(AsyncAPIResource):
         )
 
 
-class ReleasePriceSuggestions(AsyncAPIResource):
-    def __init__(self, client, release_id: int) -> None:
-        super().__init__(client)
-        self._release_id = release_id
-
+class ReleasePriceSuggestions(ReleaseScopedResource):
     def get(self) -> PriceSuggestionsProxy:
         return PriceSuggestionsProxy(
             self._client,
@@ -112,11 +100,7 @@ class ReleasePriceSuggestions(AsyncAPIResource):
         )
 
 
-class ReleaseMarketplaceStats(AsyncAPIResource):
-    def __init__(self, client, release_id: int) -> None:
-        super().__init__(client)
-        self._release_id = release_id
-
+class ReleaseMarketplaceStats(ReleaseScopedResource):
     def get(
         self, *, curr_abbr: CurrencyCode | None = None
     ) -> MarketplaceReleaseStatsProxy:

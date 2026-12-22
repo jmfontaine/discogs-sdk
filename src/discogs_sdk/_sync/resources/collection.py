@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from discogs_sdk._base_client import path_segment
 from discogs_sdk._sync._lazy import LazyResource
 from discogs_sdk._sync._paginator import SyncPage
-from discogs_sdk._sync._resource import SyncAPIResource
+from discogs_sdk._sync._resource import SyncAPIResource, UserScopedResource
 from discogs_sdk.models._lazy_fields import (
     CollectionFolderFields,
     CollectionValueFields,
@@ -209,11 +209,7 @@ class CollectionValueProxy(LazyResource[CollectionValue], CollectionValueFields)
     """Lazy collection valuation."""
 
 
-class CollectionFolders(SyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class CollectionFolders(UserScopedResource):
     def _base_path(self) -> str:
         return f"/users/{path_segment(self._username)}/collection/folders"
 
@@ -261,11 +257,7 @@ class CollectionReleaseRef:
         )
 
 
-class CollectionReleases(SyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class CollectionReleases(UserScopedResource):
     def get(self, release_id: int) -> CollectionReleaseRef:
         return CollectionReleaseRef(self._client, self._username, release_id)
 
@@ -273,11 +265,7 @@ class CollectionReleases(SyncAPIResource):
 # --- Collection Fields ---
 
 
-class CollectionFields(SyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class CollectionFields(UserScopedResource):
     def list(self) -> builtins.list[CollectionField]:
         return self._get_list(
             f"/users/{path_segment(self._username)}/collection/fields",
@@ -289,11 +277,7 @@ class CollectionFields(SyncAPIResource):
 # --- Collection Value ---
 
 
-class CollectionValueResource(SyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class CollectionValueResource(UserScopedResource):
     def get(self) -> CollectionValueProxy:
         return CollectionValueProxy(
             self._client,

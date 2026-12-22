@@ -71,3 +71,25 @@ class SyncAPIResource:
         self, method: str, path: str, *, json: dict[str, Any] | None = None
     ) -> httpx2.Response:
         return self._client._send(method, self._client._build_url(path), json=json)
+
+
+class UserScopedResource(SyncAPIResource):
+    """A resource of one user.
+
+    The username stays raw here; each method encodes it where it builds a path.
+    """
+
+    def __init__(self, client: Discogs, username: str) -> None:
+        super().__init__(client)
+        self._username = username
+
+
+class ReleaseScopedResource(SyncAPIResource):
+    """A resource of one release.
+
+    The release id stays raw here; each method encodes it where it builds a path.
+    """
+
+    def __init__(self, client: Discogs, release_id: int) -> None:
+        super().__init__(client)
+        self._release_id = release_id

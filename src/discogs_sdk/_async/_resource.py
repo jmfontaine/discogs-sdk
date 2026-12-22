@@ -83,3 +83,25 @@ class AsyncAPIResource:
         return await self._client._send(
             method, self._client._build_url(path), json=json
         )
+
+
+class UserScopedResource(AsyncAPIResource):
+    """A resource of one user.
+
+    The username stays raw here; each method encodes it where it builds a path.
+    """
+
+    def __init__(self, client: AsyncDiscogs, username: str) -> None:
+        super().__init__(client)
+        self._username = username
+
+
+class ReleaseScopedResource(AsyncAPIResource):
+    """A resource of one release.
+
+    The release id stays raw here; each method encodes it where it builds a path.
+    """
+
+    def __init__(self, client: AsyncDiscogs, release_id: int) -> None:
+        super().__init__(client)
+        self._release_id = release_id

@@ -1,16 +1,12 @@
 from __future__ import annotations
 
 from discogs_sdk._async._paginator import AsyncPage
-from discogs_sdk._async._resource import AsyncAPIResource
+from discogs_sdk._async._resource import UserScopedResource
 from discogs_sdk._base_client import path_segment
 from discogs_sdk.models.wantlist import Want
 
 
-class Wantlist(AsyncAPIResource):
-    def __init__(self, client, username: str) -> None:
-        super().__init__(client)
-        self._username = username
-
+class Wantlist(UserScopedResource):
     def list(
         self,
         *,

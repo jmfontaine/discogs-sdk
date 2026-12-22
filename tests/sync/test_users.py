@@ -41,11 +41,17 @@ class TestUserSubResources:
         lazy = client.users.get("trent_reznor")
         _ = lazy.update
         _ = lazy.submissions
+        _ = lazy.submissions.artists
+        _ = lazy.submissions.labels
         _ = lazy.contributions
         _ = lazy.inventory
         _ = lazy.wantlist
         _ = lazy.lists
         _ = lazy.collection
+        _ = lazy.collection.folders
+        _ = lazy.collection.releases
+        _ = lazy.collection.fields
+        _ = lazy.collection.value
         assert respx_mock.calls.call_count == 0
 
 
