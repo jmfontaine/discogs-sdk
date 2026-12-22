@@ -129,10 +129,12 @@ How to run the tests is in [CONTRIBUTING.md](CONTRIBUTING.md#testing). The invar
 - Shared payload factories in `tests/conftest.py` (`make_release()`, `make_artist()`, etc.)
 - Async tests in `tests/async/`, sync tests in `tests/sync/` (both hand-maintained). Tests of shared, client-agnostic
   code (`BaseClient`, `build_oauth_header`, the exceptions) live once in `tests/`, not in both trees
-- Put a simulated service or cache double that twin files share in `tests/doubles/`, so both clients face the same
-  inputs. Only client-independent parts go there: client construction, calls, awaits, concurrency controls
-  and assertions stay in each tree. Share definitions, never state: a test builds its own server, cache and
-  exception, so request history, failure counters, cache entries and raised causes never cross tests or trees
+- A new simulated service or cache double that twin files share, or one extracted from copies in both trees, goes in
+  `tests/doubles/`, so both clients face the same inputs. Doubles already shared from `tests/conftest.py`, such as
+  `SpyCache`, stay where they are. Only client-independent parts go in `tests/doubles/`: client construction, calls,
+  awaits, concurrency controls and assertions stay in each tree. Share definitions, never state: a test builds its own
+  server, cache and exception, so request history, failure counters, cache entries and raised causes never cross tests
+  or trees
 - A test added to one tree needs a twin with the same file, class and function name in the other.
   `tests/test_sync_async_parity.py` fails on any test without one, unless its `ALLOWED` list exempts it with a
   reason (await-only behaviour, the tasks/threads pairs, tests of shared models). It also fails on an allow-list
