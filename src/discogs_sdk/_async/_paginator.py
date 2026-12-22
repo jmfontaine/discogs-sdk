@@ -95,9 +95,11 @@ class AsyncPage(Generic[T]):
 
         self._items: list[T] = []
         self._index = 0
+        # The links of the last page fetched. Its "next" link is the only source
+        # of the successor URL: until a page arrives there is none, and the
+        # listing's own URL is requested; after one, a missing, null or empty
+        # link ends iteration once the buffer is used up.
         self._urls: dict[str, str | None] = {}
-        self._next_url: str | None = None
-        self._exhausted = False
         self._first_page_fetched = False
 
         self._page_number: int | None = None
@@ -113,10 +115,12 @@ class AsyncPage(Generic[T]):
         self._fetched_pages: set[str] = set()
 
     async def _fetch_page(self) -> None:
+        """Replace the buffer with the next page: the first, then each successor."""
         params: Mapping[str, Any] | None
         page_number: str | None
-        if self._next_url:
-            url = self._client._resolve_next_url(self._next_url)
+        next_link = self._urls.get("next")
+        if next_link:
+            url = self._client._resolve_next_url(next_link)
             link = httpx2.URL(url)
             page_number = _page_key(link.params.get("page"))
             params = None
@@ -133,13 +137,11 @@ class AsyncPage(Generic[T]):
         # Exactly the URL the request goes to, the client's defaults included.
         sent = self._client._http_client.build_request("GET", url, params=params).url
         requested = str(sent)
-        if not self._next_url:
+        if not next_link:
             # The listing's own page parameter, as sent: a value such as ["1"]
             # goes out as page=1.
             page_number = _page_key(sent.params.get("page"))
-        if self._next_url and (
-            requested in self._fetched_urls or page_number in self._fetched_pages
-        ):
+        elif requested in self._fetched_urls or page_number in self._fetched_pages:
             # Before the request: following the link would yield that page's
             # items again, and an empty page linking to itself would never end.
             which = "" if page_number is None else f" (page {page_number})"
@@ -160,9 +162,6 @@ class AsyncPage(Generic[T]):
         self._total_items = pagination.get("items")
         self._total_pages = pagination.get("pages")
         self._urls = urls
-        self._next_url = urls.get("next")
-        if not self._next_url:
-            self._exhausted = True
         self._items = items
         self._index = 0
         self._first_page_fetched = True
@@ -292,15 +291,13 @@ class AsyncPage(Generic[T]):
         return self
 
     async def __anext__(self) -> T:
-        if not self._first_page_fetched:
-            await self._fetch_page()
-
-        # A page can carry none of the selected items and still have successors:
-        # /users/{username}/submissions splits each page into releases, artists
-        # and labels, so one category is often empty mid-run. Keep fetching until
-        # an item turns up or the API stops offering a next page.
+        # The buffer is empty before the first page and after each page is used
+        # up. A page can carry none of the selected items and still have
+        # successors: /users/{username}/submissions splits each page into
+        # releases, artists and labels, so one category is often empty mid-run.
+        # Keep fetching until an item turns up or a fetched page offers no next.
         while self._index >= len(self._items):
-            if self._exhausted:
+            if self._first_page_fetched and not self._urls.get("next"):
                 raise StopAsyncIteration
             await self._fetch_page()
 
