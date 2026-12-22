@@ -3,34 +3,21 @@
 from __future__ import annotations
 
 import ast
-import importlib.util
 import inspect
 import shutil
 import sys
 import textwrap
 from pathlib import Path
-from types import ModuleType
 
 import pytest
+
+from tests.script_loader import load_script
 
 # The installed-wheel CI job installs only the `test` group, which lacks the
 # generator's own dependency.
 pytest.importorskip("ast_comments")
 
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "generate_sync.py"
-
-
-def _load_generator() -> ModuleType:
-    # `scripts/` is not a package, so load the file directly.
-    spec = importlib.util.spec_from_file_location("generate_sync", SCRIPT)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-gen = _load_generator()
+gen = load_script("generate_sync")
 
 
 def _source(text: str) -> str:

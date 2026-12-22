@@ -7,30 +7,14 @@ sources shaped like the patterns that once broke it.
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 import textwrap
-from pathlib import Path
-from types import ModuleType
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "generate_endpoints.py"
+from tests.script_loader import load_script
 
-
-def _load_generator() -> ModuleType:
-    # `scripts/` is not a package, so load the file directly.
-    spec = importlib.util.spec_from_file_location("generate_endpoints", SCRIPT)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    # dataclasses resolve their own module through sys.modules while decorating.
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-gen = _load_generator()
+# The generator defines dataclasses, so it must be registered.
+gen = load_script("generate_endpoints", register=True)
 
 CLIENT = """
 from functools import cached_property

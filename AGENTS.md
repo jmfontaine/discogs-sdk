@@ -148,6 +148,10 @@ How to run the tests is in [CONTRIBUTING.md](CONTRIBUTING.md#testing). The invar
   examples request; register a route only for a request an example actually sends (an unread lazy proxy sends
   none). A failure names the file and line. Skip a block only with `<!-- doc-test: skip (reason) -->` on the line
   right before its fence
+- Tests load a script from `scripts/` (not a package) with `load_script()` from `tests/script_loader.py`. A call
+  returns a fresh module unless it passes `reuse=True`, which shares the one already in `sys.modules`. Pass
+  `register=True` only for a script that defines dataclasses or that another script imports by name; a test that
+  monkeypatches a script loads it unregistered and without `reuse`
 - `pytest-asyncio` with `asyncio_mode="auto"` — no need for `@pytest.mark.asyncio`
 - Integration tests marked with `@pytest.mark.integration`, excluded by default
 - `.github/workflows/integration.yml` runs the live suite weekly (and on manual dispatch),

@@ -13,7 +13,6 @@ here touches the network.
 
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -21,6 +20,7 @@ import pytest
 
 from tests.conftest import REPO_ROOT
 from tests.markdown_links import Link, find_anchors, find_links
+from tests.script_loader import load_script
 
 README = REPO_ROOT / "README.md"
 DOCUMENTS = [
@@ -33,24 +33,14 @@ DOCUMENTS = [
 ]
 
 
-def _skill_link_ref() -> str:
-    # `scripts/` is not a package, so load the file directly.
-    path = REPO_ROOT / "scripts" / "generate_skill_refs.py"
-    spec = importlib.util.spec_from_file_location("generate_skill_refs", path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.link_ref()
-
-
 # The skill references pin links to the release tag of the current version, or
 # to main for a development version, matching the working tree until the next
 # bump.
+_SKILL_LINK_REF = load_script("generate_skill_refs").link_ref()
 REPO_URLS = tuple(
     f"https://github.com/jmfontaine/discogs-sdk/{kind}/{ref}/"
     for kind in ("blob", "tree")
-    for ref in ("main", _skill_link_ref())
+    for ref in ("main", _SKILL_LINK_REF)
 )
 
 
