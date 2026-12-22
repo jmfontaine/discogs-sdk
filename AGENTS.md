@@ -62,9 +62,24 @@ Both clients inherit URL building, header construction, auth and retry calculati
 Keep automatic redirects off in `_send()`, even for injected clients: a second hop could repeat a write or spend
 a request outside the caller's budget.
 
+### Request Budgets and Pacing
+
+Keep attempt accounting in `_send()`. Serve cache hits and refuse cache-only misses before waiting or charging.
+Check the budget before waiting, wait for the longer of the retry delay and the client's pacing window, then sign
+OAuth requests afresh. Just before each send, retries included, charge all enclosing budgets for that client
+atomically or none. A wait never authorizes a retry.
+
+Once all calls drawing on a budget finish, their `RequestEvent.attempts` must sum to `budget.used`. A refused
+first attempt emits `refused` with zero attempts. A refused retry or a budgeted call interrupted after a
+charged attempt emits one `network` event for the call. Preserve the original failure as the cause of a refused retry.
+See [Request budgets](docs/errors-and-retries.md#request-budgets) and [Observability](docs/observability.md).
+
 ### Lazy Loading
 
-`.get(id)` returns a proxy object. No HTTP call happens until a data attribute is accessed. Sub-resource accessors (`.rating`, `.stats`, `.releases`) also never trigger HTTP. This minimizes API calls given Discogs' strict rate limits (60/min authenticated).
+`.get(id)` and sub-resource accessors (`.rating`, `.stats`, `.releases`) send no request. A sync data attribute
+read or an async `await` resolves the proxy. A shared async fetch uses the first awaiter's context and budget.
+Cancelling one waiter must not stop another's fetch. When all waiters cancel, stop the fetch at a current or
+subsequent pacing wait, not during an ordinary retry delay. See [Concurrency](docs/concurrency.md).
 
 ### Resource Pattern
 
@@ -99,6 +114,8 @@ assumes.
 Three modes: personal token, consumer key/secret, OAuth 1.0a. Only `None` lets a constructor argument fall back to
 the environment. An explicit `""` raises `ValueError`; an empty environment variable counts as unset. OAuth helpers
 live in `src/discogs_sdk/oauth.py` (public API).
+Keep credential precedence in `_select_credentials()`, shared by `BaseClient` and `resolve_auth_mode()`.
+The resolver returns only the mode and must not build an HTTP client.
 
 Env vars: `DISCOGS_TOKEN`, `DISCOGS_CONSUMER_KEY`, `DISCOGS_CONSUMER_SECRET`, `DISCOGS_ACCESS_TOKEN`, `DISCOGS_ACCESS_TOKEN_SECRET`.
 
@@ -245,9 +262,11 @@ local files. After a refresh, `just endpoints-coverage` checks the new examples 
 - The SDK retries reads on 429 using the standard `Retry-After` header (seconds or HTTP-date). A valid value above
   `MAX_RETRY_AFTER` (60s, not configurable) is never slept through: the error is raised at once. Invalid values
   (negative, `nan`, `inf`, garbage) fall back to exponential backoff.
-- Update `client.ratelimit` as each live response with all three rate-limit headers arrives, even before a retry.
-  Emit one `RequestEvent` for the whole retry sequence. Set `attempts` to the number of sends and `ratelimit`
-  from the final response, not from the last value on the client.
+- Call `_record_ratelimit()` for each live response, even before a retry or when a response hook raises
+  `HTTPStatusError`. Only a full set of three headers updates `client.ratelimit`, but a 429 or a zero remaining
+  count alone can trigger [opt-in pacing](docs/errors-and-retries.md#pacing). Never emit a separate event per
+  retry. Report the number of sends and the last attempt's rate limit, not the client's last known value.
+  A hook's `HTTPStatusError` propagates without a retry and emits an event only inside a budget.
 
 ### Release Stats and Price Suggestions
 
