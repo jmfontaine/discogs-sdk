@@ -896,20 +896,13 @@ class AsyncDiscogs(BaseClient):
         A request the cache cannot serve - a miss, an expired entry, a non-GET,
         a job status read (``exports.get()``, ``uploads.get()``), a disabled
         cache or an enclosing ``no_cache()`` - raises ``CacheMissError`` before
-        any network I/O. Scopes nest and restore exactly like ``no_cache()``
-        and, like it, do not reach a task created before the block.
-        """
-        if True:  # ASYNC
-            pass
-        else:
-            """Serve only from the response cache for the current execution context.
+        any network I/O.
 
-            A request the cache cannot serve - a miss, an expired entry, a non-GET,
-            a job status read (``exports.get()``, ``uploads.get()``), a disabled
-            cache or an enclosing ``no_cache()`` - raises ``CacheMissError`` before
-            any network I/O. Scopes nest and restore exactly like ``no_cache()``
-            and, like it, do not follow work submitted to other threads.
-            """
+        Scopes nest, and the exact previous state is restored on exit, including
+        when the block raises. A scope covers the same execution context as a
+        ``no_cache()`` scope would, and the ``no_cache()`` docstring explains
+        what that means for concurrent work.
+        """
         token = _CACHE_ONLY.set(_CACHE_ONLY.get() | {id(self)})
         try:
             yield self
