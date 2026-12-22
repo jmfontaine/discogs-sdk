@@ -45,12 +45,15 @@ class TestRetryOn429:
                 respx.MockResponse(200, json=make_release()),
             ]
         )
-        respx_mock.get("/releases/1").mock(side_effect=lambda req: next(responses))
+        route = respx_mock.get("/releases/1").mock(
+            side_effect=lambda req: next(responses)
+        )
 
         with patch("time.sleep") as mock_sleep:
             lazy = client.releases.get(1)
             assert lazy.title == "The Downward Spiral"
 
+        assert route.call_count == 2
         assert mock_sleep.call_count == 1
 
     @pytest.mark.parametrize("seconds", ["30", "60"])  # 60: the cap is inclusive
@@ -299,20 +302,6 @@ class TestMaxRetriesZero:
 
         assert route.call_count == 1
         mock_sleep.assert_not_called()
-
-
-class TestRetryCoversLazy:
-    def test_lazy_resolve_retries(self, client, respx_mock):
-        responses = iter(
-            [
-                respx.MockResponse(429, json={"message": "Rate limited"}),
-                respx.MockResponse(200, json=make_release()),
-            ]
-        )
-        respx_mock.get("/releases/1").mock(side_effect=lambda req: next(responses))
-
-        with patch("time.sleep"):
-            assert client.releases.get(1).title == "The Downward Spiral"
 
 
 class TestRetryCoversPaginator:
