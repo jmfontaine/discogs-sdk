@@ -27,8 +27,8 @@ skill ships inside the installed package, so it matches that version.
    which has no sub-resources: keep the proxy for chaining. See
    [references/getting-started.md](references/getting-started.md#async-proxies).
 5. **Pagination.** Iterate `search()` and paginated `.list()` methods with a `per_page` that fits (up to 100); they
-   have no `len()` or slicing. `break` early; never `list()` a large result set. For exactly one page at a fixed cost,
-   pass `page`/`per_page` and call `.fetch()`, which returns a `PageResult` and leaves iteration untouched. What each
+   have no `len()` or slicing. `break` early; never `list()` a large result set. For one page, pass `page`/`per_page`
+   and call `.fetch()`. It makes one logical GET, returns a `PageResult` and leaves iteration untouched. What each
    page costs: [references/pagination.md](references/pagination.md#what-a-page-costs).
 6. **Rate limits.** The SDK does not pace requests unless the client is created with `pace_requests=True`. Check `client.ratelimit is not None` before reading `.remaining`;
    the value is a pacing hint, not an atomic budget shared across concurrent work. Do not wrap reads in another retry

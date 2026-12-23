@@ -49,10 +49,10 @@ print(len(folders), folders[0].name)
 ## Fetching one page
 
 To page under your own control (a `--page` option, page links in a UI, a job resuming at a known page), call
-`fetch()` on the paginated iterator. It makes one logical GET for the `page` and `per_page`
-you passed (`page` defaults to 1), and returns a `PageResult` snapshot: `items`, `page`, `per_page`, `total_items`,
-`total_pages` and `urls`, the `first`/`prev`/`next`/`last` links the response supplied. Reading the result sends
-nothing more.
+`fetch()` on the paginated iterator. It makes one logical GET for the `page` and `per_page` you passed to
+`.list()` or `search()` (`page` defaults to 1). The `PageResult` snapshot contains `items`, `page`, `per_page`,
+`total_items`, `total_pages` and `urls`, the `first`/`prev`/`next`/`last` links the response supplied. Reading the
+result sends nothing more.
 
 ```python
 listing = client.artists.get(3857).releases.list(page=2, per_page=50)

@@ -279,7 +279,10 @@ class AsyncPage(Generic[T]):
 
     @property
     def next_url(self) -> str | None:
-        """The next link as received. Both ``None`` and ``""`` mean no next page."""
+        """The next link as received, or ``None`` until iteration fetches a page.
+
+        After that, ``None`` or ``""`` means no next page.
+        """
         return self._urls.get("next")
 
     @property
