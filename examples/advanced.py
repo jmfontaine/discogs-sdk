@@ -1,7 +1,7 @@
 """Advanced — errors, caching, observability, custom clients, exports, and lists.
 
 Covers:
-  - Exception hierarchy and catching patterns
+  - Catching exceptions, from specific to broad
   - Rate limit handling
   - Custom User-Agent
   - Response caching and cache-only mode
@@ -56,18 +56,9 @@ WRITES_OFF = "Skipping {}: set DISCOGS_EXAMPLE_WRITES=1 to enable the writes."
 # Reads DISCOGS_TOKEN from the environment, or pass token="..." explicitly.
 client = Discogs()
 
-# ━━ Exception hierarchy ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-#
-#   DiscogsError (base)
-#   +-- DiscogsConnectionError (network-level: timeout, DNS, etc.)
-#   +-- CacheMissError (cache_only() could not serve the request)
-#   +-- CacheError (the cache could not be opened or purged)
-#   +-- DiscogsAPIError (HTTP error with status code + body)
-#       +-- AuthenticationError (401)
-#       +-- ForbiddenError (403)
-#       +-- NotFoundError (404)
-#       +-- ValidationError (422)
-#       +-- RateLimitError (429)
+# ━━ Error handling ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Every SDK exception derives from DiscogsError. The full hierarchy:
+# https://github.com/jmfontaine/discogs-sdk/blob/main/docs/errors-and-retries.md#error-handling
 
 # Catch specific errors first, broader ones last.
 try:

@@ -25,9 +25,9 @@ classification, so you can tell "try again later" from "fix your setup" without 
 exactly when a read failing the same way would be retried, even if the failed request was a mutation the SDK did not
 replay.
 
-`max_retries=N` allows up to N + 1 attempts: the first request plus N retries, so the default 3 means up to 4
-requests for one call. A read is retried on 429, 500, 502, 503 and 504 and on the transient transport failures above.
-Fewer attempts are sent when:
+`max_retries=N` allows up to N + 1 attempts for one call; [Configuration](configuration.md) has its default and bounds.
+A read is retried on 429, 500, 502, 503 and 504 and on the transient transport failures above. Fewer attempts are sent
+when:
 
 - the failure is not retryable: any other status, or a transport failure that would repeat identically;
 - the request is a mutation and the failure may have reached the server (see the warning above);
@@ -116,13 +116,11 @@ print(f"{budget.used} sent, {budget.remaining} left")
   it. The budget is checked again after the wait, so a retry whose allowance concurrent work spent meanwhile is
   refused then.
 - **Counting.** `budget.used` and `budget.remaining` change as attempts are charged, just before each is sent. Each
-  call still emits one [request event](observability.md): once every call drawing from the budget has finished,
-  including tasks that outlive the block, the `attempts` of their events add up to `used`. That includes a call ended
-  after its first attempt in a way the SDK does not handle: cancelled, interrupted (`KeyboardInterrupt`), or stopped by
-  another exception, such as the `httpx2.HTTPStatusError` raised by a response hook of an injected `http_client` that
-  calls `raise_for_status()`. Inside a budget, such a call emits one `source="network"` event with the attempts it
-  spent and that exception's class name in `error`, then the exception propagates unchanged, even when the callback
-  raises while reporting it. Ended before its first attempt, it spends nothing and emits no event.
+  call still emits one request event: once every call drawing from the budget has finished, including tasks that
+  outlive the block, the `attempts` of their events add up to `used`. That holds even when a cancellation, an
+  interruption or an exception the SDK does not handle ends a call early. If the call had already been charged for an
+  attempt, its event counts every attempt charged; if it had not, the call spends nothing and emits no event.
+  [Observability](observability.md) describes the event's fields and how it reports an interrupted call.
 - **What a budget cannot see.** It counts the attempts the SDK makes. An injected `http_client` whose transport
   retries a connection or whose own authentication answers a challenge with a second request can send more within
   one attempt (see [Custom HTTP clients](http-clients.md)).
