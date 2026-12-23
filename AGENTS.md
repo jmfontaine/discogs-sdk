@@ -374,6 +374,11 @@ wheel into a clean environment on the oldest and newest supported Python and run
 and installs the sdist on the newest. Publishing uses PyPI Trusted Publishers (OIDC); the `pypi` GitHub environment
 must exist on the repo.
 
+After PyPI accepts the release, the workflow requests a refresh of the default branch on Context7.
+Set the `CONTEXT7_API_KEY` Actions repository secret to an API key from the teamspace that owns the library.
+A missing key or a failed request produces a warning without failing the release. To retry, refresh the
+[Context7 library](https://context7.com/jmfontaine/discogs-sdk) manually, not by rerunning the release.
+
 A release cannot be replaced once uploaded. If a broken version reaches PyPI, yank it there (project
 page or the upload API — there is no `pip yank`), then release the fix as the next patch:
 `just release-prepare X.Y.(Z+1)` once `main` is on a development version, or `just release-next patch` first if it is
