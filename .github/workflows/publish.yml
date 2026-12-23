@@ -4,7 +4,7 @@ on:
   push:
     tags: ["v*"]
 
-# Every job gets a read-only token; the two that need more say so themselves,
+# Jobs get a read-only token by default; the two that need more say so themselves,
 # so nothing that installs and runs third-party code holds a write scope.
 permissions:
   contents: read
@@ -68,6 +68,36 @@ jobs:
           path: dist/
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  context7:
+    name: Refresh Context7
+    runs-on: ubuntu-26.04
+    needs: [publish]
+    permissions: {}
+    continue-on-error: true
+    steps:
+      - name: Request a refresh of the default branch
+        env:
+          CONTEXT7_API_KEY: ${{ secrets.CONTEXT7_API_KEY }}
+        run: |
+          if [ -z "$CONTEXT7_API_KEY" ]; then
+            echo "::warning::Skipping Context7 refresh: CONTEXT7_API_KEY is not set"
+            exit 0
+          fi
+          response="$RUNNER_TEMP/context7.json"
+          if ! status=$(curl --silent --show-error --max-time 30 \
+            --output "$response" --write-out '%{http_code}' \
+            --header @- --json "{\"libraryName\":\"/$GITHUB_REPOSITORY\"}" \
+            https://context7.com/api/v1/refresh <<< "Authorization: Bearer $CONTEXT7_API_KEY"); then
+            echo "::warning::Could not send the Context7 refresh request"
+          elif [ "$status" != 200 ]; then
+            # Include the API error code, never arbitrary response text in a workflow command.
+            code=$(jq -r '.error | strings' "$response" 2>/dev/null) || code=""
+            [[ "$code" =~ ^[a-z_]{1,64}$ ]] || code=""
+            echo "::warning::Context7 refresh returned HTTP $status${code:+ ($code)}"
+          else
+            echo "Context7 refresh started for /$GITHUB_REPOSITORY"
+          fi
 
   github-release:
     name: GitHub Release
