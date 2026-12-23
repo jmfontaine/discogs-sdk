@@ -43,7 +43,7 @@ from discogs_sdk import AsyncDiscogs
 
 
 async def main():
-    async with AsyncDiscogs() as client:
+    async with AsyncDiscogs() as client:  # reads DISCOGS_TOKEN from the environment
         artist_proxy = client.artists.get(3857)
         artist = await artist_proxy  # the Artist model
         print(artist.name)  # "Nine Inch Nails"
@@ -152,22 +152,7 @@ for v in client.masters.get(3719).versions.list(format="Vinyl", country="US"):
 
 ## Async usage
 
-```python
-import asyncio
-
-from discogs_sdk import AsyncDiscogs
-
-
-async def main():
-    async with AsyncDiscogs() as client:  # reads DISCOGS_TOKEN from environment
-        # Must await lazy resources in async mode
-        release = await client.releases.get(352665)
-        print(release.title)
-
-        # Async iteration for paginated results
-        async for result in client.search(query="Nine Inch Nails"):
-            print(result.title)
-
-
-asyncio.run(main())
-```
+`AsyncDiscogs` offers the same resources and methods as `Discogs`. The example under [Async proxies](#async-proxies)
+opens the client with `async with`, which closes it at the end of the block, awaits a proxy, and iterates pages with
+`async for`. `search()` pages the same way; the [README quick start](https://github.com/jmfontaine/discogs-sdk/blob/main/README.md#quick-start) has a runnable async
+search.
