@@ -1,4 +1,4 @@
-<!-- Generated from docs/getting-started.md by scripts/generate_skill_refs.py for v0.12.0; do not edit. -->
+<!-- Generated from docs/getting-started.md by scripts/generate_skill_refs.py for main; do not edit. -->
 
 # Getting started
 
@@ -84,7 +84,7 @@ that has already fetched keeps its data, so fetch a new one to see a change. See
 
 Models use Python names where the API's keys are cryptic or inconsistent: `catalog_number` for `catno`,
 `extra_artists` for `extraartists`, `name_variation` for `anv`. The Python name is the typed attribute, and
-`model.raw` keeps what Discogs sent. See [Field naming](https://github.com/jmfontaine/discogs-sdk/blob/v0.12.0/docs/models.md#field-naming).
+`model.raw` keeps what Discogs sent. See [Field naming](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/models.md#field-naming).
 
 ## Installation
 
@@ -98,7 +98,7 @@ Requires Python 3.11+.
 
 ## Fetching resources
 
-Set `DISCOGS_TOKEN` to a personal access token first ([Authentication](https://github.com/jmfontaine/discogs-sdk/blob/v0.12.0/docs/authentication.md) covers the other modes).
+Set `DISCOGS_TOKEN` to a personal access token first ([Authentication](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/authentication.md) covers the other modes).
 
 ```python
 from discogs_sdk import Discogs
@@ -154,5 +154,5 @@ for v in client.masters.get(3719).versions.list(format="Vinyl", country="US"):
 
 `AsyncDiscogs` offers the same resources and methods as `Discogs`. The example under [Async proxies](#async-proxies)
 opens the client with `async with`, which closes it at the end of the block, awaits a proxy, and iterates pages with
-`async for`. `search()` pages the same way; the [README quick start](https://github.com/jmfontaine/discogs-sdk/blob/v0.12.0/README.md#quick-start) has a runnable async
+`async for`. `search()` pages the same way; the [README quick start](https://github.com/jmfontaine/discogs-sdk/blob/main/README.md#quick-start) has a runnable async
 search.
