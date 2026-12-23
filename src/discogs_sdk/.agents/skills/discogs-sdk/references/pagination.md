@@ -12,9 +12,8 @@ counts against the rate limit (60/min). These methods accept `per_page`, have no
 
 Retries follow the client's `max_retries`: a page that keeps failing with a retryable error sends up to
 `max_retries + 1` attempts, four by default (see [Errors and retries](errors-and-retries.md#rate-limits-and-retries)).
-Calling `.list()` or `search()` sends nothing; the first page is requested when iteration starts. Iteration requests
-the next page as soon as the current one runs out, so its cost grows with how far you go; `fetch()`, below, costs
-exactly one logical GET.
+Creating a paginated iterator sends nothing. Iteration requests the first page when it starts and follows the
+`next` link when the current page runs out, even if that page had no matching items.
 
 ## Stopping early
 
@@ -35,7 +34,7 @@ for count, result in enumerate(results, start=1):
         break  # no further page is requested
 
 print(results.page, results.per_page, results.total_items, results.total_pages)
-print(results.next_url)  # the next page's URL, or None on the last page
+print(results.next_url)  # a non-empty link means there is another page
 ```
 
 With `AsyncDiscogs`, iterate with `async for`; the attributes are the same. The two lists that are not paginated come
@@ -50,10 +49,10 @@ print(len(folders), folders[0].name)
 ## Fetching one page
 
 To page under your own control (a `--page` option, page links in a UI, a job resuming at a known page), call
-`fetch()` on the object `.list()` or `search()` returned. It sends exactly one request, for the `page` and `per_page`
-you passed (`page` defaults to 1), and returns a `PageResult` snapshot: `items`, `page`, `per_page`, `total_items`,
-`total_pages` and `urls`, the `first`/`prev`/`next`/`last` links the response supplied. Reading the result sends
-nothing more.
+`fetch()` on the paginated iterator. It makes one logical GET for the `page` and `per_page` you passed to
+`.list()` or `search()` (`page` defaults to 1). The `PageResult` snapshot contains `items`, `page`, `per_page`,
+`total_items`, `total_pages` and `urls`, the `first`/`prev`/`next`/`last` links the response supplied. Reading the
+result sends nothing more.
 
 ```python
 listing = client.artists.get(3857).releases.list(page=2, per_page=50)
@@ -81,7 +80,7 @@ Every attribute is `None` until the first page has been fetched, and is updated 
 | `total_items` | Items across all pages, when the response supplies it |
 | `total_pages` | Number of pages, when the response supplies it |
 | `first_url`, `prev_url`, `last_url` | Links from the response's `pagination.urls`; `None` when it omits them |
-| `next_url` | URL of the next page; `None` on the last page |
+| `next_url` | The response's `next` link. A missing or null link gives `None`; an empty string stays `""`. Both end iteration after the buffered items. |
 
 ## When a page fails
 

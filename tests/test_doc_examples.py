@@ -517,7 +517,7 @@ DOC_ROUTES: dict[str, DocRoutes] = {
             SEARCH_GET,
             "GET /oauth/identity",
             f"GET {FOLDERS}",
-            # fetch(): exactly one request for the page asked for
+            # fetch(): one send here, with no cache hit or retry
             "GET /artists/3857/releases",
         ),
     ),
