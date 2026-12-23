@@ -98,7 +98,10 @@ cancellation. See [Caching](docs/caching.md).
 
 ### Pagination
 
-`.list()` returns auto-paging iterators (`AsyncPage`/`SyncPage`) that fetch pages on demand.
+`search()` and paginated `.list()` methods return `AsyncPage`/`SyncPage` iterators. Collection folders and fields
+return plain lists. During iteration, update the buffer, metadata and links only after the whole page parses.
+Follow `next` even across empty pages. Drain the buffer before stopping, and never restart an exhausted iterator.
+Keep `fetch()` independent of iteration. See [Pagination](docs/pagination.md).
 
 ### Models
 
@@ -134,9 +137,9 @@ How to run the tests is in [CONTRIBUTING.md](CONTRIBUTING.md#testing). The invar
   `import pytest_httpx2` before `respx.mock(using="httpcore2")`. Miss either and respx silently patches nothing, so
   requests reach the real API. Inside pytest, an autouse fixture aborts the run before the first test when the
   `httpcore2` mocker is not registered, as when the `pytest-httpx2` plugin is missing or disabled
-- Build mocked responses with `respx.MockResponse(...)`, never `httpx2.Response(...)`. Exceptions are the opposite:
-  `side_effect` must raise `httpx2.*` errors, never `httpx.*` ones. The `KLUDGE:` in `tests/conftest.py` says why, and
-  when to drop `respx.MockResponse`
+- Use `route.respond(...)` for a fixed response. Where a response object is needed (sequences, callbacks or reuse),
+  build it with `respx.MockResponse(...)`, never `httpx2.Response(...)`. `side_effect` must raise `httpx2.*` errors,
+  never `httpx.*` ones. The `KLUDGE:` in `tests/conftest.py` says why and when to drop `respx.MockResponse`
 - Shared payload factories in `tests/conftest.py` (`make_release()`, `make_artist()`, etc.)
 - Async tests in `tests/async/`, sync tests in `tests/sync/` (both hand-maintained). Tests of shared, client-agnostic
   code (`BaseClient`, `build_oauth_header`, the exceptions) live once in `tests/`, not in both trees

@@ -218,7 +218,7 @@ class AsyncPage(Generic[T]):
         return pagination, urls, items
 
     async def fetch(self) -> PageResult[T]:
-        """Fetch the page this listing was created for, with exactly one request.
+        """Fetch the page this listing was created for with one logical GET.
 
         That is the page and page size given to ``.list()`` or ``search()``
         (``page`` defaults to 1), never the page iteration has reached. The
@@ -279,7 +279,7 @@ class AsyncPage(Generic[T]):
 
     @property
     def next_url(self) -> str | None:
-        """URL of the next page, or ``None`` on the last page."""
+        """The next link as received. Both ``None`` and ``""`` mean no next page."""
         return self._urls.get("next")
 
     @property
