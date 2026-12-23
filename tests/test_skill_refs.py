@@ -28,8 +28,7 @@ def _skill_tree() -> set[str]:
 
 
 def test_every_skill_file_is_generated_or_skill_md():
-    pages = load_script("generate_skill_refs").PAGES
-    assert _skill_tree() == {"SKILL.md", *(f"references/{page}" for page in pages)}
+    assert _skill_tree() == set(load_script("generate_skill_refs").SKILL_FILES)
 
 
 def test_check_tells_a_stale_reference_from_an_unexpected_one(

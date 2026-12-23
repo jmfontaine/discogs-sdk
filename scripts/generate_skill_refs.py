@@ -39,6 +39,9 @@ PAGES = (
     "migrating-from-python3-discogs-client.md",
     "pagination.md",
 )
+# Every file the skill ships, relative to SKILL_DIR. The release checks
+# (check_distributions.py, check_installed_package.py) add their own prefixes.
+SKILL_FILES = ("SKILL.md", *(f"references/{page}" for page in PAGES))
 
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 # An inline link or image target, without a title: ](target)

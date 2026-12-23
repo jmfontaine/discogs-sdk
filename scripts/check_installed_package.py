@@ -20,18 +20,16 @@ from importlib.resources import files
 import pydantic
 
 # Run as a script, so scripts/ is first on sys.path.
-from generate_skill_refs import PAGES
+from generate_skill_refs import SKILL_FILES
 
 from discogs_sdk import Discogs
 from discogs_sdk.models import Release
 
 # Mirrors the pydantic floor in pyproject.toml.
 MINIMUM_PYDANTIC = (2, 14)
-# Relative to the installed package: SKILL.md plus the references
-# scripts/generate_skill_refs.py generates.
-SKILL_FILES = tuple(
-    f".agents/skills/discogs-sdk/{name}"
-    for name in ("SKILL.md", *(f"references/{page}" for page in PAGES))
+# Relative to the installed package.
+INSTALLED_SKILL_FILES = tuple(
+    f".agents/skills/discogs-sdk/{name}" for name in SKILL_FILES
 )
 
 
@@ -49,7 +47,9 @@ def main() -> None:
         )
 
     package = files("discogs_sdk")
-    missing = [name for name in SKILL_FILES if not package.joinpath(name).is_file()]
+    missing = [
+        name for name in INSTALLED_SKILL_FILES if not package.joinpath(name).is_file()
+    ]
     if missing:
         raise SystemExit(f"the installed package is missing {', '.join(missing)}")
 

@@ -21,14 +21,12 @@ from pathlib import Path
 from typing import NoReturn
 
 # Run as a script, so scripts/ is first on sys.path.
-from generate_skill_refs import PAGES
+from generate_skill_refs import SKILL_FILES
 
-# The agent skill shipped inside the package (library-skills convention): SKILL.md
-# plus the references scripts/generate_skill_refs.py generates. uv_build ships the
-# hidden directory without configuration, which these entries keep true.
-SKILL_FILES = tuple(
-    f"discogs_sdk/.agents/skills/discogs-sdk/{name}"
-    for name in ("SKILL.md", *(f"references/{page}" for page in PAGES))
+# The agent skill shipped inside the package (library-skills convention). uv_build
+# ships the hidden directory without configuration, which these entries keep true.
+PACKAGED_SKILL_FILES = tuple(
+    f"discogs_sdk/.agents/skills/discogs-sdk/{name}" for name in SKILL_FILES
 )
 
 WHEEL_REQUIRED = (
@@ -37,7 +35,7 @@ WHEEL_REQUIRED = (
     "discogs_sdk/_async/_client.py",
     "discogs_sdk/_sync/_client.py",
     "discogs_sdk/models/__init__.py",
-    *SKILL_FILES,
+    *PACKAGED_SKILL_FILES,
 )
 # Project-only trees: useful in the repository and in the sdist, wrong in the
 # importable distribution.
@@ -52,7 +50,7 @@ SDIST_REQUIRED = (
     "src/discogs_sdk/py.typed",
     "src/discogs_sdk/_async/_client.py",
     "src/discogs_sdk/_sync/_client.py",
-    *(f"src/{name}" for name in SKILL_FILES),
+    *(f"src/{name}" for name in PACKAGED_SKILL_FILES),
 )
 
 
