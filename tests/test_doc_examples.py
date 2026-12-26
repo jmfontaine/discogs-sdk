@@ -419,9 +419,11 @@ DOC_ROUTES: dict[str, DocRoutes] = {
     "docs/caching.md": DocRoutes(
         routes=(_release,),
         requests=(
-            # no_cache(); cache_only() raises CacheMissError before any request
+            # no_cache() skips storage; cache_only() misses; cache_max_age() fetches
             RELEASE_GET,
-            # The same two scopes on AsyncDiscogs, entered with async with
+            RELEASE_GET,
+            # The same three scopes on AsyncDiscogs, entered with async with
+            RELEASE_GET,
             RELEASE_GET,
             # Shared SQLiteCache: only the first client reaches the API
             RELEASE_GET,

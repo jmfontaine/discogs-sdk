@@ -130,7 +130,32 @@ with client.cache_only():
         print(f"Not cached: {exc.method} {exc.url}")
 ```
 
-On `AsyncDiscogs`, both scopes are async context managers: enter them with `async with`, since a plain `with` fails.
+## Limit response age for one operation
+
+Use `client.cache_max_age(600)` to accept responses stored up to ten minutes ago without changing `cache_ttl` for
+anyone. The limit is a finite, nonnegative number of seconds. A response exactly at the limit qualifies, but an
+expired response never does. A hit does not restart either clock.
+
+```python
+with client.cache_max_age(600):
+    title = client.releases.get(352665).title
+```
+
+The SDK checks each response separately when it looks it up, including each page during iteration. Resolve lazy
+proxies inside the block. A proxy or page that already has its data does not look it up again. Scopes follow
+the same [concurrency rules](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/concurrency.md) as `no_cache()`. If limits nest, the smallest applies.
+
+An older response or one of unknown age counts as a miss. The SDK fetches and stores a replacement as usual,
+or raises `CacheMissError` in `cache_only()`. It never falls back to the rejected response. If the request is
+refused, fails or cannot be stored, the original entry remains available to less restrictive readers.
+`no_cache()` still skips both lookup and storage. See [Observability](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/observability.md) for how to tell an age
+rejection from a cold miss.
+
+SQLite keeps the storage time across restarts, even when the next client uses a different `cache_ttl`. Rows
+written by older versions have unknown age, as do rows dated in the future if the system clock moves back.
+Without a limit, the SDK can still use these entries until they expire.
+
+On `AsyncDiscogs`, enter all three scopes with `async with`:
 
 ```python
 import asyncio
@@ -149,6 +174,9 @@ async def main():
                 print(release.title)
             except CacheMissError as exc:
                 print(f"Not cached: {exc.method} {exc.url}")
+        async with client.cache_max_age(600):
+            release = await client.releases.get(352665)
+            print(release.title)
 
 
 asyncio.run(main())
@@ -165,8 +193,15 @@ entry, and raises when it cannot (`clear_cache()` passes a `CacheError` on and w
 rejected entry, one that no longer parses or whose status is not a 2xx, ignores (and logs) any exception it raises, and
 does not rely on it, since every hit is checked. Its default does nothing, so such an entry stays until a fresh body
 overwrites it or it expires, and is rejected on every hit until then. The base constructor takes the `ttl` in seconds,
-and the backend is the one that enforces it. A backend must be thread-safe: so that disk I/O never blocks the event
-loop, `AsyncDiscogs` may call `get`, `set`, `delete` and `clear` from worker threads, while `clear_cache()` and
+and the backend is the one that enforces it.
+
+To support age limits, override `get_with_age(key)` to return `(entry, age_in_seconds)` from the same lookup,
+or `(None, None)` on a miss or expiry. The default returns `(self.get(key), None)`: an existing backend works
+unchanged, but its hits have unknown age. This also applies to subclasses of the built-in caches that override
+`get()` alone.
+
+A backend must be thread-safe: so that disk I/O never blocks the event loop, `AsyncDiscogs` may call
+`get_with_age`, `get`, `set`, `delete` and `clear` from worker threads, while `clear_cache()` and
 `close()` run on the calling thread, and concurrent requests overlap. The example takes a lock for that:
 
 ```python

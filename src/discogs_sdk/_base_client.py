@@ -856,6 +856,8 @@ class BaseClient:
         status_code: int | None = None,
         elapsed_ms: float = 0.0,
         ratelimit: RateLimit | None = None,
+        cache_age_seconds: float | None = None,
+        cache_age_rejected: bool = False,
     ) -> RequestBudgetExhaustedError:
         """Emit the event of a call *budget* stopped and return the error it raises.
 
@@ -877,6 +879,8 @@ class BaseClient:
                 stored=False,
                 ratelimit=ratelimit,
                 error=type(error).__name__,
+                cache_age_seconds=cache_age_seconds,
+                cache_age_rejected=cache_age_rejected,
             )
         )
         return error

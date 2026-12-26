@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 
 if True:  # ASYNC
@@ -220,6 +221,9 @@ class AsyncDiscogs(BaseClient):
             self._owns_client = True
 
         self._cache: ResponseCache | None = None
+        self._cache_max_age: ContextVar[float | None] = ContextVar(
+            "discogs_sdk_cache_max_age", default=None
+        )
         # Like an injected http_client, an injected cache belongs to the caller and
         # may be shared by other clients, so only a cache built here is closed here.
         self._owns_cache = False
@@ -341,6 +345,8 @@ class AsyncDiscogs(BaseClient):
         generation = 0
         parsed: Any = None
         lookup_ms = 0.0
+        cache_age: float | None = None
+        age_rejected = False
         if use_cache or cache_only:
             # httpx2 merges params into the URL, so build the request first to key
             # on the fully resolved URL.
@@ -365,11 +371,21 @@ class AsyncDiscogs(BaseClient):
                 # A cache may touch the disk (SQLiteCache reads, deletes an expired
                 # row and commits), so it runs on a worker thread. to_thread copies
                 # the context, so the cache sees the calling task's.
-                cached = await asyncio.to_thread(self._cache.get, cache_key)
+                cached, cache_age = await asyncio.to_thread(
+                    self._cache.get_with_age, cache_key
+                )
             else:
-                cached = self._cache.get(cache_key)
+                cached, cache_age = self._cache.get_with_age(cache_key)
             lookup_ms = (time.monotonic() - t0) * 1000
-            if cached is not None:
+            limit = self._cache_max_age.get()
+            age_rejected = (
+                cached is not None
+                and limit is not None
+                and (cache_age is None or not 0 <= cache_age <= limit)
+            )
+            # Reject only for this read. Leave the entry for other callers
+            # unless a successful fetch replaces it.
+            if cached is not None and not age_rejected:
                 status, cached_headers, body = cached
                 served = True
                 if not 200 <= status < 300:
@@ -411,6 +427,7 @@ class AsyncDiscogs(BaseClient):
                             url=str(req.url),
                             status_code=status,
                             source="cache",
+                            cache_age_seconds=cache_age,
                             elapsed_ms=lookup_ms,
                             attempts=0,
                             stored=False,
@@ -427,6 +444,8 @@ class AsyncDiscogs(BaseClient):
                     url=str(req.url),
                     status_code=None,
                     source="miss",
+                    cache_age_seconds=cache_age,
+                    cache_age_rejected=age_rejected,
                     elapsed_ms=lookup_ms,
                     attempts=0,
                     stored=False,
@@ -511,6 +530,8 @@ class AsyncDiscogs(BaseClient):
                         status_code=last_status,
                         elapsed_ms=last_elapsed_ms,
                         ratelimit=last_ratelimit,
+                        cache_age_seconds=cache_age,
+                        cache_age_rejected=age_rejected,
                     ) from retried_failure(failed)
                 # Nothing that can fail runs between the charge and the send.
                 attempts = attempt + 1
@@ -557,6 +578,8 @@ class AsyncDiscogs(BaseClient):
                                 stored=False,
                                 ratelimit=None,
                                 error=type(failure).__name__,
+                                cache_age_seconds=cache_age,
+                                cache_age_rejected=age_rejected,
                             )
                         )
                         raise failure from exc
@@ -807,6 +830,8 @@ class AsyncDiscogs(BaseClient):
                         attempts=attempt + 1,
                         stored=stored,
                         ratelimit=ratelimit,
+                        cache_age_seconds=cache_age,
+                        cache_age_rejected=age_rejected,
                     )
                 )
                 if parse_error is not None:
@@ -838,6 +863,8 @@ class AsyncDiscogs(BaseClient):
                             stored=stored,
                             ratelimit=last_ratelimit,
                             error=type(exc).__name__,
+                            cache_age_seconds=cache_age,
+                            cache_age_rejected=age_rejected,
                         )
                     )
                 except BaseException:  # noqa: BLE001 - whatever the callback raises
@@ -885,6 +912,32 @@ class AsyncDiscogs(BaseClient):
             yield self
         finally:
             _CACHE_BYPASS.reset(token)
+
+    @asynccontextmanager
+    async def cache_max_age(self, seconds: float) -> AsyncGenerator[Self]:
+        """Reuse only unexpired entries stored at most ``seconds`` ago.
+
+        The limit must be finite and nonnegative. Each lookup checks its own
+        entry. Older entries and entries of unknown age count as misses without
+        being deleted. A miss fetches and caches as usual, or raises
+        ``CacheMissError`` inside ``cache_only()``. ``no_cache()`` still bypasses
+        both lookup and storage.
+
+        The scope follows the same context rules as ``no_cache()``. The
+        strictest enclosing limit applies until its scope exits.
+        """
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+            raise TypeError("seconds must be a number")
+        if not math.isfinite(seconds) or seconds < 0:
+            raise ValueError("seconds must be finite and nonnegative")
+        outer = self._cache_max_age.get()
+        token = self._cache_max_age.set(
+            seconds if outer is None else min(outer, seconds)
+        )
+        try:
+            yield self
+        finally:
+            self._cache_max_age.reset(token)
 
     @asynccontextmanager
     async def cache_only(self) -> AsyncGenerator[Self]:

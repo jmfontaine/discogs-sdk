@@ -3,10 +3,40 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any
 
 from discogs_sdk import CacheEntry, MemoryCache, ResponseCache, SQLiteCache
+
+
+class CacheClock:
+    """Control only the cache clocks, leaving the event loop clock alone."""
+
+    now = 1000.0
+
+    def time(self) -> float:
+        return self.now
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+def seed_legacy_row(cache_dir: Path, key: str, body: bytes, expires_at: float) -> None:
+    db = sqlite3.connect(cache_dir / "cache.db")
+    try:
+        db.execute(
+            "CREATE TABLE cache_entries (key TEXT PRIMARY KEY,"
+            " expires_at REAL NOT NULL, status INTEGER NOT NULL,"
+            " headers TEXT NOT NULL, body BLOB NOT NULL)"
+        )
+        db.execute(
+            "INSERT INTO cache_entries VALUES (?, ?, 200, '{}', ?)",
+            (key, expires_at, body),
+        )
+        db.commit()
+    finally:
+        db.close()
 
 
 class NoDeleteCache(ResponseCache):

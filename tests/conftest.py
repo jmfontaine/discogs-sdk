@@ -17,6 +17,7 @@ from respx.mocks import Mocker
 from respx.router import MockRouter
 
 from discogs_sdk import CacheEntry, MemoryCache, ResponseCache
+from tests.doubles.caches import CacheClock
 
 BASE_URL = "https://api.discogs.com"
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -100,6 +101,13 @@ def _clean_discogs_env(monkeypatch):
     """Prevent real credentials in the environment from leaking into unit tests."""
     for var in _DISCOGS_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture
+def cache_clock(monkeypatch):
+    clock = CacheClock()
+    monkeypatch.setattr("discogs_sdk._cache.time", clock)
+    return clock
 
 
 @pytest.fixture
