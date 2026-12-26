@@ -33,9 +33,9 @@ demand, which costs requests. A read sent before the clear and answered after it
 sharing the cache, returns its response but does not store it, and its `RequestEvent` reports `stored=False`; no read
 waits for another to finish. A failed write leaves the cache alone, and a cache that fails to clear is logged without
 failing the write. On `AsyncDiscogs`, a task cancelled once its write has succeeded finishes the clear before the
-cancellation reaches it. Proxies and pages already resolved keep their in-memory data, so fetch a new proxy or iterate
-again to see the change. Discogs itself may take a while to show a write, and a refetch made in that window caches what
-it returned. Clients in one process that each build their own SQLite cache on the same database file, through any path
+cancellation reaches it. Clearing the cache does not update a resolved proxy or replace items already buffered by an
+iterator. Use a new proxy or iterator to see the change. Discogs may take a while to show a write, and a refetch
+in that window caches what it returned. Clients in one process that open the same SQLite database file, by any path
 to it, count as sharing a cache. Processes sharing one SQLite file do not see each other's clears this way: a read in
 one process can still store what it fetched before another process cleared the file.
 
@@ -139,9 +139,10 @@ with client.cache_max_age(600):
     title = client.releases.get(352665).title
 ```
 
-The SDK checks each response separately when it looks it up, including each page during iteration. Resolve lazy
-proxies inside the block. A proxy or page that already has its data does not look it up again. Scopes follow
-the same [concurrency rules](concurrency.md) as `no_cache()`. If limits nest, the smallest applies.
+Resolve lazy proxies inside the block. The SDK checks each page separately as it loads it during iteration, and
+checks again on each [`fetch()`](pagination.md#fetching-one-page). Reading a resolved proxy or consuming items
+already buffered by an iterator does not trigger a lookup. Scopes follow the same [concurrency rules](concurrency.md)
+as `no_cache()`. If limits nest, the smallest applies.
 
 An older response or one of unknown age counts as a miss. The SDK fetches and stores a replacement as usual,
 or raises `CacheMissError` in `cache_only()`. It never falls back to the rejected response. If the request is
