@@ -72,6 +72,7 @@ PRIMITIVES = {
 # Public methods of the client that send nothing and lead nowhere: they manage
 # the cache and the connection. Anything else public must be classified.
 NON_OPERATIONS = {
+    (CLIENT_CLASS, "cache_max_age"),
     (CLIENT_CLASS, "cache_only"),
     (CLIENT_CLASS, "clear_cache"),
     (CLIENT_CLASS, "close"),

@@ -3,7 +3,7 @@
 One client may be shared by several threads (`Discogs`) or tasks (`AsyncDiscogs`). A few things are tied to a
 context or an object rather than to the client.
 
-`no_cache()` and `cache_only()` apply to the current execution context only. A task copies its context when it is
+`no_cache()`, `cache_only()` and `cache_max_age()` apply to the current execution context only. A task copies its context when it is
 created, so a task created before the block does not see the scope. A pool worker runs in its own context, so
 `with client.no_cache(): pool.map(...)` still serves the workers from the cache; on a free-threaded 3.14+ build, where
 a new thread starts with a copy of its creator's context, a worker spawned inside the block keeps the scope for its
@@ -33,7 +33,7 @@ with ThreadPoolExecutor() as pool:
 
 An unresolved `AsyncDiscogs` proxy awaited from several tasks at once sends one request and hands every task the same
 model (or the same exception; a failure is not kept, so the next await tries again). That request runs in the context
-of the task that awaited first, so its `no_cache()` or `cache_only()` scope, or the lack of one, applies to all of them.
+of the task that awaited first, so that task's cache scopes apply to all of them.
 Enter the scope before the first await, or call `get()` again inside it for a proxy of your own. Cancelling one waiting
 task leaves the request and the other tasks alone.
 

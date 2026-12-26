@@ -42,8 +42,8 @@ skill ships inside the installed package, so it matches that version.
    unknown. See
    [references/errors-and-retries.md](references/errors-and-retries.md#settling-an-ambiguous-write).
 8. **Caching.** Off by default (`cache=True` turns it on). `client.no_cache()` bypasses it; `client.cache_only()`
-   raises `CacheMissError` instead of sending a request. On `AsyncDiscogs` both are async context managers, so write
-   `async with client.no_cache():` and `async with client.cache_only():`; a plain `with` fails. See
+   raises `CacheMissError` instead of sending a request. Use `client.cache_max_age(seconds)` to limit the age of
+   responses for one operation. On `AsyncDiscogs` enter each scope with `async with`; a plain `with` fails. See
    [references/caching.md](references/caching.md).
 9. **Field names.** Use the Python names (`catalog_number`, `extra_artists`, `name_variation`, …); `model.raw` holds
    what Discogs sent. See [references/getting-started.md](references/getting-started.md#field-names).
@@ -104,4 +104,4 @@ Open these copies of the documentation, generated for this version, when the rul
 - [references/pagination.md](references/pagination.md): page cost, `per_page`, page attributes, a page that fails.
 - [references/errors-and-retries.md](references/errors-and-retries.md): the exception hierarchy, what retries, and
   settling an ambiguous write.
-- [references/caching.md](references/caching.md): what is cached, `no_cache()`, `cache_only()`, custom backends.
+- [references/caching.md](references/caching.md): what is cached, `no_cache()`, `cache_only()`, `cache_max_age()`, custom backends.

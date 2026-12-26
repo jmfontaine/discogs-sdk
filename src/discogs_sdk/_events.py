@@ -88,6 +88,11 @@ class RequestEvent:
             ended a budgeted call the SDK did not handle, such as
             ``"CancelledError"``); ``None`` otherwise, including for an error
             status the call raises as itself.
+        cache_age_seconds: Seconds since the entry was stored, measured at
+            lookup, even if rejected. ``None`` for an unknown age, no entry
+            or no lookup.
+        cache_age_rejected: Whether ``cache_max_age()`` rejected an entry as
+            too old or of unknown age, regardless of the call's final source.
     """
 
     method: str
@@ -99,3 +104,5 @@ class RequestEvent:
     stored: bool
     ratelimit: RateLimit | None
     error: str | None = None
+    cache_age_seconds: float | None = None
+    cache_age_rejected: bool = False

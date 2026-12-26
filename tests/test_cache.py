@@ -34,6 +34,7 @@ from discogs_sdk import (
     _cache,
 )
 from tests.conftest import exclusive_lock
+from tests.doubles.caches import seed_legacy_row
 
 
 class TestPublicExports:
@@ -765,18 +766,7 @@ class TestSQLiteCachePermissions:
     )
     def test_read_only_database_without_the_index_still_serves(self, tmp_path):
         """A database written before the expires_at index existed stays readable."""
-        legacy = sqlite3.connect(tmp_path / "cache.db")
-        legacy.execute(
-            "CREATE TABLE cache_entries (key TEXT PRIMARY KEY,"
-            " expires_at REAL NOT NULL, status INTEGER NOT NULL,"
-            " headers TEXT NOT NULL, body BLOB NOT NULL)"
-        )
-        legacy.execute(
-            "INSERT INTO cache_entries VALUES (?, ?, 200, '{}', ?)",
-            ("GET:http://x/1", time.time() + 600, b"a"),
-        )
-        legacy.commit()
-        legacy.close()
+        seed_legacy_row(tmp_path, "GET:http://x/1", b"a", time.time() + 600)
         (tmp_path / "cache.db").chmod(0o400)
         cache = SQLiteCache(ttl=60, cache_dir=tmp_path)
         assert cache.get("GET:http://x/1") == (200, {}, b"a")

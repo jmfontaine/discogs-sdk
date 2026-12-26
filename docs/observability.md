@@ -46,6 +46,8 @@ the event loop.
 | `elapsed_ms` | Final network attempt, or the cache lookup (`0.0` for a miss or a refused first attempt that needed no lookup) |
 | `attempts` | Network attempts sent for this call, failed ones included, at most `max_retries + 1` (`1` = no retry, `4` = the default limit reached); `0` on a cache hit, a miss or a refused first attempt |
 | `stored` | Whether this call wrote the response to the cache; a body the SDK parses is written only once it has parsed, a read still in flight when the cache was cleared writes nothing, and a store the cache raised on (logged as a warning) counts as nothing written |
+| `cache_age_seconds` | Seconds since storage at lookup, even for a rejected entry. `None` when the age is unknown, no entry was found or the lookup was skipped |
+| `cache_age_rejected` | `True` only when [`cache_max_age()`](caching.md#limit-response-age-for-one-operation) rejected an entry as too old or of unknown age. The same event reports the final outcome (`"network"`, `"miss"` or `"refused"`) |
 | `ratelimit` | `RateLimit` from the final response; always `None` without a live response |
 | `error` | Class name of the exception the call raises when `status_code` does not account for it (`"DiscogsConnectionError"`, `"CacheMissError"`, `"RequestBudgetExhaustedError"`, or the exception that ended a call inside a request budget the SDK does not handle, such as `"CancelledError"`); `None` otherwise, an error status included |
 

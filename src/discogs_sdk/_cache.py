@@ -175,8 +175,8 @@ class ResponseCache(ABC):
     number is bounded by the TTL times the store rate, not by a fixed count.
     Subclasses choose their own policy: no method here requires a sweep.
 
-    ``AsyncDiscogs`` may call ``get``, ``set``, ``delete`` and ``clear`` from
-    worker threads (``asyncio.to_thread``) so that disk I/O never blocks the
+    ``AsyncDiscogs`` may call ``get_with_age``, ``get``, ``set``, ``delete``
+    and ``clear`` from worker threads so that disk I/O never blocks the
     event loop, while ``clear_cache()`` and ``close()`` run on the calling
     thread, and concurrent requests overlap. A backend must therefore be
     thread-safe even when only one async client uses it; the built-in ones take
@@ -205,6 +205,14 @@ class ResponseCache(ABC):
     @abstractmethod
     def get(self, key: str) -> CacheEntry | None:
         """Return ``(status_code, headers, body)`` if fresh, ``None`` on miss/expired."""
+
+    def get_with_age(self, key: str) -> tuple[CacheEntry | None, float | None]:
+        """Return the entry and its age in seconds at lookup, or ``(None, None)``.
+
+        Override to report age from the same snapshot as the entry. The default
+        calls ``get`` and reports unknown age, usable only without an age limit.
+        """
+        return self.get(key), None
 
     @abstractmethod
     def set(
@@ -320,18 +328,22 @@ def clear_fenced(cache: ResponseCache) -> None:
 
 
 # Every column the SDK reads back comes as the storage type set() writes, or as
-# NULL (which no column of the table holds) when it is another. The headers come
+# NULL when it is another. Only stored_at may be NULL. The headers come
 # as bytes in the database's text encoding, decoded here: a TEXT value that is
 # not valid in it would make fetching the row itself fail, and the row could
 # then never be dropped.
-_GET_SQL = (
+_SELECT_ENTRY = (
     "SELECT"
     " CASE WHEN typeof(expires_at) IN ('integer', 'real') THEN expires_at END,"
     " CASE WHEN typeof(status) = 'integer' THEN status END,"
     " CASE WHEN typeof(headers) = 'text' THEN CAST(headers AS BLOB) END,"
-    " CASE WHEN typeof(body) = 'blob' THEN body END"
-    " FROM cache_entries WHERE key = ?"
+    " CASE WHEN typeof(body) = 'blob' THEN body END,"
+    " {} FROM cache_entries WHERE key = ?"
 )
+_GET_SQL = _SELECT_ENTRY.format(
+    "CASE WHEN typeof(stored_at) IN ('integer', 'real') THEN stored_at END"
+)
+_LEGACY_GET_SQL = _SELECT_ENTRY.format("NULL")
 
 
 def _decode_row(
@@ -339,6 +351,7 @@ def _decode_row(
     status: int | None,
     headers_json: bytes | None,
     body: bytes | None,
+    _stored_at: float | None,
 ) -> CacheEntry | str:
     """Return the entry a ``_GET_SQL`` row holds, or why it holds none."""
     if expires_at is None:
@@ -368,32 +381,50 @@ def _decode_row(
     return status, headers, body
 
 
-class MemoryCache(ResponseCache):
+class _TimedCache(ResponseCache):
+    """Keep the three-item get() contract, including existing overrides."""
+
+    @abstractmethod
+    def _lookup(self, key: str) -> tuple[CacheEntry | None, float | None]: ...
+
+    def get(self, key: str) -> CacheEntry | None:
+        return self._lookup(key)[0]
+
+    def get_with_age(self, key: str) -> tuple[CacheEntry | None, float | None]:
+        if type(self).get is not _TimedCache.get:
+            # A subclass may filter or replace the entry. Never bypass its get
+            # or attach an age from a second, possibly different read.
+            return super().get_with_age(key)
+        return self._lookup(key)
+
+
+class MemoryCache(_TimedCache):
     """In-memory cache using ``time.monotonic()`` (immune to clock adjustments)."""
 
     def __init__(self, ttl: float) -> None:
         super().__init__(ttl)
         self._lock = threading.Lock()
-        self._store: dict[str, tuple[float, int, dict[str, str], bytes]] = {}
+        self._store: dict[str, tuple[float, float, CacheEntry]] = {}
         self._stores = 0
 
-    def get(self, key: str) -> CacheEntry | None:
+    def _lookup(self, key: str) -> tuple[CacheEntry | None, float | None]:
         with self._lock:
             entry = self._store.get(key)
             if entry is None:
-                return None
-            expires_at, status, headers, body = entry
-            if time.monotonic() >= expires_at:
+                return None, None
+            expires_at, stored_at, response = entry
+            now = time.monotonic()
+            if now >= expires_at:
                 del self._store[key]
-                return None
-            return status, headers, body
+                return None, None
+            return response, now - stored_at
 
     def set(
         self, key: str, status_code: int, headers: dict[str, str], body: bytes
     ) -> None:
         with self._lock:
             now = time.monotonic()
-            self._store[key] = (now + self._ttl, status_code, headers, body)
+            self._store[key] = (now + self._ttl, now, (status_code, headers, body))
             self._stores += 1
             if self._stores >= _SWEEP_INTERVAL:
                 self._stores = 0
@@ -413,7 +444,7 @@ class MemoryCache(ResponseCache):
         pass
 
 
-class SQLiteCache(ResponseCache):
+class SQLiteCache(_TimedCache):
     """SQLite-backed cache using ``time.time()`` (survives process restarts).
 
     Constructing one does no I/O. The directory is created and the database
@@ -459,6 +490,7 @@ class SQLiteCache(ResponseCache):
         self._file_id: tuple[int, int] | None = None
         self._closed = False
         self._table_ready = False
+        self._has_stored_at = False
         self._index_ready = False
         self._stores = 0
 
@@ -554,7 +586,8 @@ class SQLiteCache(ResponseCache):
             "  expires_at REAL NOT NULL,"
             "  status INTEGER NOT NULL,"
             "  headers TEXT NOT NULL,"
-            "  body BLOB NOT NULL"
+            "  body BLOB NOT NULL,"
+            "  stored_at REAL"
             ")"
         )
         db.commit()
@@ -597,14 +630,25 @@ class SQLiteCache(ResponseCache):
         except sqlite3.Error:  # pragma: no cover - the original error is reported
             pass
 
-    def get(self, key: str) -> CacheEntry | None:
+    def _check_storage_time(self, db: sqlite3.Connection) -> bool:
+        # A read-only legacy file stays usable. Until the column exists another
+        # connection may add it, so remember only a positive result.
+        if not self._has_stored_at:
+            self._has_stored_at = any(
+                row[1] == "stored_at"
+                for row in db.execute("PRAGMA table_info(cache_entries)")
+            )
+        return self._has_stored_at
+
+    def _lookup(self, key: str) -> tuple[CacheEntry | None, float | None]:
         with self._lock:
             db = self._connection()
             try:
                 self._ensure_table(db)
-                row = db.execute(_GET_SQL, (key,)).fetchone()
+                sql = _GET_SQL if self._check_storage_time(db) else _LEGACY_GET_SQL
+                row = db.execute(sql, (key,)).fetchone()
                 if row is None:
-                    return None
+                    return None, None
                 entry = _decode_row(*row)
                 if isinstance(entry, str):
                     # Unusable: edited, corrupt, or holding a header no response
@@ -613,7 +657,7 @@ class SQLiteCache(ResponseCache):
                     # dropped here, since the lock is held and delete() would
                     # take it again.
                     db.execute("BEGIN IMMEDIATE")
-                    row = db.execute(_GET_SQL, (key,)).fetchone()
+                    row = db.execute(sql, (key,)).fetchone()
                     entry = None if row is None else _decode_row(*row)
                     if isinstance(entry, str):
                         logger.warning(
@@ -625,15 +669,21 @@ class SQLiteCache(ResponseCache):
                         entry = None
                     db.commit()
                     if entry is None:
-                        return None
-                if time.time() >= row[0]:
+                        return None, None
+                now = time.time()
+                if now >= row[0]:
                     db.execute("DELETE FROM cache_entries WHERE key = ?", (key,))
                     db.commit()
-                    return None
+                    return None, None
             except sqlite3.Error as exc:
                 self._fail(db, "read an entry", exc)
-                return None
-            return entry
+                return None, None
+            stored_at = row[4]
+            # A clock that moved backwards cannot establish freshness.
+            age = (
+                now - stored_at if stored_at is not None and stored_at <= now else None
+            )
+            return entry, age
 
     def set(
         self, key: str, status_code: int, headers: dict[str, str], body: bytes
@@ -642,18 +692,23 @@ class SQLiteCache(ResponseCache):
             db = self._connection()
             try:
                 self._ensure_table(db)
+                if not self._check_storage_time(db):
+                    # Upgrade on the first write. Recheck under the writer lock
+                    # in case another connection got there first.
+                    db.execute("BEGIN IMMEDIATE")
+                    if not self._check_storage_time(db):
+                        db.execute(
+                            "ALTER TABLE cache_entries ADD COLUMN stored_at REAL"
+                        )
+                now = time.time()
                 db.execute(
                     "INSERT OR REPLACE INTO cache_entries "
-                    "(key, expires_at, status, headers, body) VALUES (?, ?, ?, ?, ?)",
-                    (
-                        key,
-                        time.time() + self._ttl,
-                        status_code,
-                        json.dumps(headers),
-                        body,
-                    ),
+                    "(key, expires_at, status, headers, body, stored_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (key, now + self._ttl, status_code, json.dumps(headers), body, now),
                 )
                 db.commit()
+                self._has_stored_at = True
             except sqlite3.Error as exc:
                 # The caller decides what a failed store means, so it is raised,
                 # not logged; the rollback ends the transaction so no lock stays.
