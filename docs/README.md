@@ -6,7 +6,7 @@
 4. [Collection and marketplace](collection-and-marketplace.md): folders, instances, wantlist, listings, orders
 5. [Errors and retries](errors-and-retries.md): rate limits, retries, pacing, request budgets, settling an ambiguous write, the exception hierarchy
 6. [Configuration](configuration.md): every client parameter
-7. [Caching](caching.md): the response cache, `no_cache()`, `cache_only()`, custom backends
+7. [Caching](caching.md): the response cache, `no_cache()`, `cache_only()`, `cache_max_age()`, custom backends
 8. [Observability](observability.md): `client.ratelimit` and `on_request` events
 9. [Concurrency](concurrency.md): sharing a client across threads and tasks
 10. [Custom HTTP clients](http-clients.md): injecting an `httpx2` client
