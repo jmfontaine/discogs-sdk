@@ -60,9 +60,11 @@ for release in result.items:
 print(result.page, result.total_pages, result.urls.get("next"))
 ```
 
-With `AsyncDiscogs`, `await listing.fetch()`. The request goes through the cache, `on_request` and the retry policy
-like any other: a second `fetch()` of the same page is a cache hit when caching is on. The body is checked as during
-iteration, so a malformed envelope raises the same `DiscogsError` (see [When a page fails](#when-a-page-fails)).
+With `AsyncDiscogs`, `await listing.fetch()`. Each call follows the usual [cache rules](caching.md), `on_request`
+and retry policy. A second `fetch()` can reuse the cached page, but it checks the entry again. For example,
+`cache_max_age(600)` rejects a page stored more than ten minutes ago even if it has not expired.
+The body is checked as during iteration, so a malformed envelope raises the same `DiscogsError`
+(see [When a page fails](#when-a-page-fails)).
 `fetch()` never moves the object it is called on: its position, buffered items and attributes stay as they were, so
 calling it before, during or after iteration changes nothing iteration yields. `PageResult` is exported from
 `discogs_sdk`, cannot be reassigned, and pickles and copies like the SDK's other value types.

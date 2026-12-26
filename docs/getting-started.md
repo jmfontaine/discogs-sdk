@@ -75,8 +75,10 @@ nothing. See [Settling an ambiguous write](errors-and-retries.md#settling-an-amb
 ### Caching
 
 Caching is off by default. Only `GET`/`HEAD` responses are cached, and a successful write clears the whole cache. A
-cache hit sends no request. The SDK fetches again if the entry no longer parses or fails a `client.cache_max_age(seconds)`
-limit. A proxy or page that has already fetched keeps its data, so fetch a new one to see a change. See [Caching](caching.md).
+cache hit sends no request. An entry that no longer parses or fails a `client.cache_max_age(seconds)` limit counts
+as a miss. The SDK normally fetches again, but inside `client.cache_only()` it raises `CacheMissError` instead.
+A resolved proxy keeps its data, and an iterator keeps the items it already fetched. Use a new proxy or iterator
+to see a change. See [Caching](caching.md).
 
 ### Field names
 

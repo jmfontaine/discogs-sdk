@@ -89,7 +89,12 @@ Build optional query parameters and body fields with `omit_falsy()` or `omit_non
 
 Every caller-supplied value in a request path, `int` ids included, goes through `path_segment()` (`_base_client.py`), which percent-encodes it with `safe=""` and rejects the empty string, `"."` and `".."`. Store the raw identifier on resources and proxies and encode where the path is built, so a chained sub-resource encodes it exactly once.
 
-### Cache Invalidation
+### Cache Age and Invalidation
+
+Keep `cache_max_age()` separate from expiration. Read the entry and its age together with `get_with_age()`.
+Never infer storage time from the reader's TTL or renew it on a hit. An age limit rejects an old or undated
+entry for this lookup only: do not delete it or fall back to it on failure. Report the rejection on the call's
+single `RequestEvent`, even when a send follows or a budget refuses it.
 
 Use `client.clear_cache()` or the same `clear_fenced()` path as a successful write. Calling the backend's `clear()`
 directly lets a read already in flight put stale data back. Clients using the same SQLite file coordinate clears
