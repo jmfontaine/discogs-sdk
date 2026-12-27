@@ -173,8 +173,8 @@ class Discogs(BaseClient):
             media_type: Response text format. ``"discogs"`` returns Discogs markup,
                 ``"html"`` returns HTML, ``"plaintext"`` returns plain text.
             before_send: Synchronous cancellation check after cache lookup and
-                any wait, just before charging the budget for each attempt,
-                retries included. Raise to stop the call without sending or
+                any wait, just before the budget accepts or refuses each
+                attempt, retries included. Raise to stop the call without sending or
                 charging that attempt. Cache hits and cache-only misses skip
                 the check. Keep it nonblocking.
             on_request: Called once per request with a ``RequestEvent``: after a
@@ -479,11 +479,10 @@ class Discogs(BaseClient):
                     headers["Authorization"] = self._build_oauth_header_for_request()
                 request = self._http_client.build_request(method, url, **build_kwargs)
                 logger.debug("HTTP request: %s %s", method, url)
-                # Charged after any wait and after the request is built, just before
-                # the send: an attempt a budget cannot afford is never sent, and an
-                # interrupted wait or a body that cannot be encoded spends nothing.
+                # Cancellation during a cache read or wait must cost nothing.
                 if self._before_send is not None:
                     self._before_send()
+                # Charge only once the request is ready to send.
                 refusing = charge_attempt(self._budget_key)
                 if refusing is not None:
                     if attempt == 0:

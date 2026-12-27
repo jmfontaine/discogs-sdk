@@ -123,6 +123,8 @@ print(f"{budget.used} sent, {budget.remaining} left")
   interruption or an exception the SDK does not handle ends a call early. If the call had already been charged for an
   attempt, its event counts every attempt charged; if it had not, the call spends nothing and emits no event.
   [Observability](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/observability.md) describes the event's fields and how it reports an interrupted call.
+  To cancel after a cache lookup or wait without spending another request, use
+  [`before_send`](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/observability.md#cancelling-before-a-send).
 - **What a budget cannot see.** It counts the attempts the SDK makes. An injected `http_client` whose transport
   retries a connection or whose own authentication answers a challenge with a second request can send more within
   one attempt (see [Custom HTTP clients](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/http-clients.md)).

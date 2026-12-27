@@ -78,12 +78,17 @@ from threading import Event
 
 from discogs_sdk import Discogs
 
+
+class LookupCancelled(Exception):
+    pass
+
+
 cancelled = Event()  # Another thread can call cancelled.set().
 
 
 def check_cancelled() -> None:
     if cancelled.is_set():
-        raise InterruptedError("Lookup cancelled")
+        raise LookupCancelled
 
 
 with Discogs(token="...", before_send=check_cancelled) as client:
@@ -93,4 +98,5 @@ with Discogs(token="...", before_send=check_cancelled) as client:
 A cache hit or a cache-only miss skips the check. The check runs **before** the request budget decides whether
 to allow the attempt. If it raises, the exception propagates without a retry or a charge. No `on_request` event
 is emitted for a cancelled first attempt. If a budget covered earlier attempts of this call, their one event
-still reports them. The check cannot interrupt a send already in progress or undo an earlier attempt.
+still reports them. Without a budget, a cancelled retry emits no event. The check cannot interrupt a send
+already in progress or undo an earlier attempt.
