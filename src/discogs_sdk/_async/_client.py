@@ -183,7 +183,7 @@ class AsyncDiscogs(BaseClient):
                 any wait, just before charging the budget for each attempt,
                 retries included. Raise to stop the call without sending or
                 charging that attempt. Cache hits and cache-only misses skip
-                the check. Keep it nonblocking, even on the async client.
+                the check. Keep it nonblocking.
             on_request: Called once per request with a ``RequestEvent``: after a
                 cache hit, after the final network response, after the final
                 transport failure, when ``cache_only()`` refuses the request, or
