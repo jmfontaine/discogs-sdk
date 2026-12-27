@@ -66,3 +66,31 @@ title = client.releases.get(352665).title  # lazy — the GET fires here
 if client.ratelimit and client.ratelimit.remaining < 10:
     time.sleep(60)
 ```
+
+## Cancelling before a send
+
+If a caller can lose interest while a lookup is reading the cache or waiting to retry, pass `before_send` to
+`Discogs` or `AsyncDiscogs`. Both call it synchronously with no arguments after any wait and just before each
+attempt, including retries. Keep it nonblocking. Return normally to continue, or raise to stop the call:
+
+```python
+from threading import Event
+
+from discogs_sdk import Discogs
+
+cancelled = Event()  # Another thread can call cancelled.set().
+
+
+def check_cancelled() -> None:
+    if cancelled.is_set():
+        raise InterruptedError("Lookup cancelled")
+
+
+with Discogs(token="...", before_send=check_cancelled) as client:
+    title = client.releases.get(352665).title
+```
+
+A cache hit or a cache-only miss skips the check. The check runs **before** the request budget decides whether
+to allow the attempt. If it raises, the exception propagates without a retry or a charge. No `on_request` event
+is emitted for a cancelled first attempt. If a budget covered earlier attempts of this call, their one event
+still reports them. The check cannot interrupt a send already in progress or undo an earlier attempt.

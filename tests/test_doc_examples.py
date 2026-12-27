@@ -512,7 +512,9 @@ DOC_ROUTES: dict[str, DocRoutes] = {
             RELEASE_GET,
         ),
     ),
-    "docs/observability.md": DocRoutes(routes=(_release,), requests=(RELEASE_GET,)),
+    "docs/observability.md": DocRoutes(
+        routes=(_release,), requests=(RELEASE_GET, RELEASE_GET)
+    ),
     "docs/pagination.md": DocRoutes(
         routes=(_search, _identity, _folders, _artist_releases),
         requests=(

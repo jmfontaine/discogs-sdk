@@ -110,6 +110,7 @@ class Discogs(BaseClient):
         http_client: httpx2.Client | None = None,
         user_agent: str | None = None,
         media_type: MediaType = "discogs",
+        before_send: Callable[[], None] | None = None,
         on_request: Callable[[RequestEvent], None] | None = None,
         pace_requests: bool = False,
     ) -> None:
@@ -171,6 +172,11 @@ class Discogs(BaseClient):
                 compatibility with Discogs.
             media_type: Response text format. ``"discogs"`` returns Discogs markup,
                 ``"html"`` returns HTML, ``"plaintext"`` returns plain text.
+            before_send: Synchronous cancellation check after cache lookup and
+                any wait, just before charging the budget for each attempt,
+                retries included. Raise to stop the call without sending or
+                charging that attempt. Cache hits and cache-only misses skip
+                the check. Keep it nonblocking, even on the async client.
             on_request: Called once per request with a ``RequestEvent``: after a
                 cache hit, after the final network response, after the final
                 transport failure, when ``cache_only()`` refuses the request, or
@@ -204,6 +210,7 @@ class Discogs(BaseClient):
             on_request=on_request,
             pace_requests=pace_requests,
         )
+        self._before_send = before_send
         if http_client is not None:
             # An injected client owns its transport and lifecycle. SDK headers are
             # applied per request instead, so its defaults are never mutated.
@@ -475,6 +482,8 @@ class Discogs(BaseClient):
                 # Charged after any wait and after the request is built, just before
                 # the send: an attempt a budget cannot afford is never sent, and an
                 # interrupted wait or a body that cannot be encoded spends nothing.
+                if self._before_send is not None:
+                    self._before_send()
                 refusing = charge_attempt(self._budget_key)
                 if refusing is not None:
                     if attempt == 0:
