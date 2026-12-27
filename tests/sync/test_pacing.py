@@ -324,6 +324,20 @@ class TestNoWait:
 
 
 class TestInterrupt:
+    def test_cancel_after_pacing_wait(self, respx_mock, clock):
+        route = respx_mock.get("/releases/352665").mock(return_value=_ok(SPENT))
+
+        def check() -> None:
+            if clock.sleeps:
+                raise InterruptedError
+
+        with Discogs(token="t", pace_requests=True, before_send=check) as client:
+            _ = client.releases.get(352665).title
+            with pytest.raises(InterruptedError):
+                _ = client.releases.get(352665).title
+        assert clock.sleeps == [60.0]
+        assert route.call_count == 1
+
     def test_an_interrupted_wait_sends_nothing(self, client, respx_mock, clock):
         route = respx_mock.get("/oauth/identity").respond(
             200, json=make_identity(), headers=SPENT

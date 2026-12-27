@@ -64,8 +64,9 @@ a request outside the caller's budget.
 
 Keep attempt accounting in `_send()`. Serve cache hits and refuse cache-only misses before waiting or charging.
 Check the budget before waiting, wait for the longer of the retry delay and the client's pacing window, then sign
-OAuth requests afresh. Just before each send, retries included, charge all enclosing budgets for that client
-atomically or none. A wait never authorizes a retry.
+OAuth requests afresh. Run `before_send` after any wait and request construction, immediately before the charge.
+If it raises, neither charge nor send that attempt. Just before each send, retries included, charge all enclosing
+budgets for that client atomically or none. A wait never authorizes a retry.
 
 Once all calls drawing on a budget finish, their `RequestEvent.attempts` must sum to `budget.used`. A refused
 first attempt emits `refused` with zero attempts. A refused retry or a budgeted call interrupted after a

@@ -20,7 +20,7 @@ from discogs_sdk import (
     RequestBudgetExhaustedError,
     RequestEvent,
 )
-from tests.conftest import make_release
+from tests.conftest import SpyCache, make_release
 
 URL = "https://api.discogs.com/releases/352665"
 RATE_HEADERS = {
@@ -104,6 +104,62 @@ class TestAttempts:
             _ = client.releases.get(352665).title
 
         assert route.call_count == 3
+
+
+class TestBeforeSend:
+    def test_cancel_during_cache_lookup(self, respx_mock, events):
+        cache = SpyCache()
+        stopped = InterruptedError("cancelled")
+
+        def check() -> None:
+            if cache.looked_up_keys:
+                raise stopped
+
+        with (
+            Discogs(
+                token="t", cache=cache, before_send=check, on_request=events.append
+            ) as client,
+            client.request_budget(1) as budget,
+            pytest.raises(InterruptedError) as caught,
+        ):
+            _ = client.releases.get(352665).title
+        assert caught.value is stopped
+        assert budget.used == respx_mock.calls.call_count == 0
+        assert events == []
+
+    def test_cache_hits_and_cache_only_misses_skip_the_check(self, respx_mock, events):
+        route = respx_mock.get("/releases/352665").respond(200, json=make_release())
+
+        def check() -> None:
+            if route.called:
+                raise InterruptedError
+
+        with Discogs(
+            token="t", cache=True, before_send=check, on_request=events.append
+        ) as client:
+            title = client.releases.get(352665).title
+            assert client.releases.get(352665).title == title
+            with client.cache_only(), pytest.raises(CacheMissError):
+                _ = client.releases.get(1).title
+        assert [e.source for e in events] == ["network", "cache", "miss"]
+        assert route.call_count == 1
+
+    def test_cancel_after_retry_wait(self, respx_mock, events, sleep):
+        route = respx_mock.get("/releases/352665").mock(side_effect=_answers(503, 200))
+
+        def check() -> None:
+            if sleep.called:
+                raise InterruptedError
+
+        with (
+            Discogs(token="t", before_send=check, on_request=events.append) as client,
+            client.request_budget(2) as budget,
+            pytest.raises(InterruptedError),
+        ):
+            _ = client.releases.get(352665).title
+        (event,) = events
+        assert route.call_count == budget.used == event.attempts == 1
+        assert (event.status_code, event.error) == (503, "InterruptedError")
 
 
 class TestRefusal:

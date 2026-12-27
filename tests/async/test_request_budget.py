@@ -20,7 +20,7 @@ from discogs_sdk import (
     RequestEvent,
 )
 from discogs_sdk._cache import store_unless_cleared
-from tests.conftest import make_release
+from tests.conftest import SpyCache, make_release
 
 URL = "https://api.discogs.com/releases/352665"
 RATE_HEADERS = {
@@ -106,6 +106,67 @@ class TestAttempts:
             await client.releases.get(352665)
 
         assert route.call_count == 3
+
+
+class TestBeforeSend:
+    async def test_cancel_during_cache_lookup(self, respx_mock, events):
+        cache = SpyCache()
+        stopped = InterruptedError("cancelled")
+
+        def check() -> None:
+            if cache.looked_up_keys:
+                raise stopped
+
+        async with (
+            AsyncDiscogs(
+                token="t", cache=cache, before_send=check, on_request=events.append
+            ) as client,
+            client.request_budget(1) as budget,
+        ):
+            with pytest.raises(InterruptedError) as caught:
+                await client.releases.get(352665)
+        assert caught.value is stopped
+        assert budget.used == respx_mock.calls.call_count == 0
+        assert events == []
+
+    async def test_cache_hits_and_cache_only_misses_skip_the_check(
+        self, respx_mock, events
+    ):
+        route = respx_mock.get("/releases/352665").respond(200, json=make_release())
+
+        def check() -> None:
+            if route.called:
+                raise InterruptedError
+
+        async with AsyncDiscogs(
+            token="t", cache=True, before_send=check, on_request=events.append
+        ) as client:
+            first = await client.releases.get(352665)
+            assert (await client.releases.get(352665)).title == first.title
+            async with client.cache_only():
+                with pytest.raises(CacheMissError):
+                    await client.releases.get(1)
+        assert [e.source for e in events] == ["network", "cache", "miss"]
+        assert route.call_count == 1
+
+    async def test_cancel_after_retry_wait(self, respx_mock, events, sleep):
+        route = respx_mock.get("/releases/352665").mock(side_effect=_answers(503, 200))
+
+        def check() -> None:
+            if sleep.called:
+                raise InterruptedError
+
+        async with (
+            AsyncDiscogs(
+                token="t", before_send=check, on_request=events.append
+            ) as client,
+            client.request_budget(2) as budget,
+        ):
+            with pytest.raises(InterruptedError):
+                await client.releases.get(352665)
+        (event,) = events
+        assert route.call_count == budget.used == event.attempts == 1
+        assert (event.status_code, event.error) == (503, "InterruptedError")
 
 
 class TestRefusal:
