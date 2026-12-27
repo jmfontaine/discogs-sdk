@@ -1,9 +1,9 @@
-<!-- Generated from docs/caching.md by scripts/generate_skill_refs.py for main; do not edit. -->
+<!-- Generated from docs/caching.md by scripts/generate_skill_refs.py for v0.14.0; do not edit. -->
 
 # Caching
 
 Caching is off by default. `cache=True` keeps responses in memory, or in SQLite under `cache_dir` when you give one;
-`cache_ttl` sets their lifetime in seconds (default one hour). See [Configuration](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/configuration.md).
+`cache_ttl` sets their lifetime in seconds (default one hour). See [Configuration](https://github.com/jmfontaine/discogs-sdk/blob/v0.14.0/docs/configuration.md).
 
 Only successful `GET`/`HEAD` responses are cached, and only once their body has parsed into the model the call
 returns: a `GET` body that is not valid JSON (a gateway's HTML page, an empty body) or does not fit its model (a
@@ -104,7 +104,7 @@ another user is refused with `CacheError`, chained to a `PermissionError`, when 
 `client.no_cache()` bypasses the cache for the current execution context. Scopes nest, the previous state is
 restored even when the block raises, and each context carries its own scope, so leaving it in one thread or task
 never affects another (a pool worker, or a task created before the block, does not see it; see
-[Concurrency](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/concurrency.md)):
+[Concurrency](https://github.com/jmfontaine/discogs-sdk/blob/v0.14.0/docs/concurrency.md)):
 
 ```python
 from discogs_sdk import Discogs
@@ -143,13 +143,13 @@ with client.cache_max_age(600):
 
 Resolve lazy proxies inside the block. The SDK checks each page separately as it loads it during iteration, and
 checks again on each [`fetch()`](pagination.md#fetching-one-page). Reading a resolved proxy or consuming items
-already buffered by an iterator does not trigger a lookup. Scopes follow the same [concurrency rules](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/concurrency.md)
+already buffered by an iterator does not trigger a lookup. Scopes follow the same [concurrency rules](https://github.com/jmfontaine/discogs-sdk/blob/v0.14.0/docs/concurrency.md)
 as `no_cache()`. If limits nest, the smallest applies.
 
 An older response or one of unknown age counts as a miss. The SDK fetches and stores a replacement as usual,
 or raises `CacheMissError` in `cache_only()`. It never falls back to the rejected response. If the request is
 refused, fails or cannot be stored, the original entry remains available to less restrictive readers.
-`no_cache()` still skips both lookup and storage. See [Observability](https://github.com/jmfontaine/discogs-sdk/blob/main/docs/observability.md) for how to tell an age
+`no_cache()` still skips both lookup and storage. See [Observability](https://github.com/jmfontaine/discogs-sdk/blob/v0.14.0/docs/observability.md) for how to tell an age
 rejection from a cold miss.
 
 SQLite keeps the storage time across restarts, even when the next client uses a different `cache_ttl`. Rows
