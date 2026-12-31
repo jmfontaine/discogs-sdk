@@ -66,7 +66,11 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --all-groups
       - name: Run tests
-        run: uv run pytest --cov
+        # Enforce the same floor before and after merging. Main and release
+        # pushes also report coverage on the other supported interpreters.
+        run: >-
+          uv run pytest ${{ matrix.python-version == '3.15' && '--cov --cov-precision=4 --cov-fail-under=99'
+          || github.event_name == 'pull_request' && '--no-cov' || '--cov' }}
 
   lowest:
     name: Lowest direct deps (Python ${{ matrix.python-version }})
