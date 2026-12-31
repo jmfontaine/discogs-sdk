@@ -84,6 +84,38 @@ class TestAttempts:
 
         assert (budget.used, budget.remaining) == (used, 5 - used)
         assert route.call_count == used == _sends(events)
+        assert repr(budget) == f"RequestBudget(limit=5, used={used})"
+
+    @pytest.mark.parametrize(
+        ("failure", "error"),
+        [(503, DiscogsAPIError), (httpx2.ConnectError, DiscogsConnectionError)],
+    )
+    async def test_retry_limit_changes_apply_to_the_next_call(
+        self, respx_mock, sleep, failure, error
+    ):
+        def allow_retry():
+            client.max_retries = 1
+
+        route = respx_mock.get("/releases/352665").mock(
+            side_effect=_answers(failure, failure, 200)
+        )
+        async with AsyncDiscogs(
+            token="t", max_retries=0, before_send=allow_retry
+        ) as client:
+            with pytest.raises(error):
+                await client._send("GET", URL)
+            assert route.call_count == 1
+            assert (await client._send("GET", URL)).status_code == 200
+        assert route.call_count == 3
+        sleep.assert_awaited_once()
+
+    async def test_negative_retry_limit_after_construction_sends_nothing(
+        self, client, respx_mock
+    ):
+        client.max_retries = -1
+        with pytest.raises(ValueError, match="max_retries"):
+            await client._send("GET", URL)
+        assert not respx_mock.calls
 
     async def test_a_request_that_cannot_be_built_costs_nothing(
         self, client, respx_mock
@@ -511,7 +543,10 @@ class TestInterruption:
 
         assert isinstance(raised.value.__context__, RuntimeError)
 
-    async def test_a_store_under_way_is_reported_when_cancelled(self, respx_mock):
+    @pytest.mark.parametrize("cancellations", [1, 2])
+    async def test_a_store_under_way_is_reported_when_cancelled(
+        self, respx_mock, cancellations
+    ):
         events: list[RequestEvent] = []
         client = AsyncDiscogs(token="test-token", cache=True, on_request=events.append)
         respx_mock.get("/releases/352665").mock(side_effect=_answers(200))
@@ -526,9 +561,16 @@ class TestInterruption:
         with patch("discogs_sdk._async._client.store_unless_cleared", store):
             async with client.request_budget(5) as budget:
                 task = asyncio.create_task(client._send("GET", URL))
-                assert await asyncio.to_thread(entered.wait, 5)
-                task.cancel()
-                release.set()
+                try:
+                    assert await asyncio.to_thread(entered.wait, 5)
+                    for _ in range(cancellations):
+                        task.cancel()
+                        # Deliver each cancellation while the store is blocked.
+                        await asyncio.sleep(0)
+                        assert not task.done()
+                        assert not events
+                finally:
+                    release.set()
                 with pytest.raises(asyncio.CancelledError):
                     await task
 

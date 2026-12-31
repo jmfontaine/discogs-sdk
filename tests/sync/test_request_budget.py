@@ -84,6 +84,36 @@ class TestAttempts:
 
         assert (budget.used, budget.remaining) == (used, 5 - used)
         assert route.call_count == used == _sends(events)
+        assert repr(budget) == f"RequestBudget(limit=5, used={used})"
+
+    @pytest.mark.parametrize(
+        ("failure", "error"),
+        [(503, DiscogsAPIError), (httpx2.ConnectError, DiscogsConnectionError)],
+    )
+    def test_retry_limit_changes_apply_to_the_next_call(
+        self, respx_mock, sleep, failure, error
+    ):
+        def allow_retry():
+            client.max_retries = 1
+
+        route = respx_mock.get("/releases/352665").mock(
+            side_effect=_answers(failure, failure, 200)
+        )
+        with Discogs(token="t", max_retries=0, before_send=allow_retry) as client:
+            with pytest.raises(error):
+                client._send("GET", URL)
+            assert route.call_count == 1
+            assert client._send("GET", URL).status_code == 200
+        assert route.call_count == 3
+        sleep.assert_called_once()
+
+    def test_negative_retry_limit_after_construction_sends_nothing(
+        self, client, respx_mock
+    ):
+        client.max_retries = -1
+        with pytest.raises(ValueError, match="max_retries"):
+            client._send("GET", URL)
+        assert not respx_mock.calls
 
     def test_a_request_that_cannot_be_built_costs_nothing(self, client, respx_mock):
         # json.dumps(allow_nan=False) refuses the body before any send.

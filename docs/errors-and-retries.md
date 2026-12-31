@@ -26,6 +26,8 @@ exactly when a read failing the same way would be retried, even if the failed re
 replay.
 
 `max_retries=N` allows up to N + 1 attempts for one call; [Configuration](configuration.md) has its default and bounds.
+The client reads the limit once before the first attempt. Changing `client.max_retries` in `before_send` affects
+later calls, not the one in progress.
 A read is retried on 429, 500, 502, 503 and 504 and on the transient transport failures above. Fewer attempts are sent
 when:
 
