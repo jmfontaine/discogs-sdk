@@ -45,7 +45,9 @@ _EXPLICIT_OAUTH = {
         (_TOKEN_ENV, _EXPLICIT_OAUTH, "oauth"),
         ({**_TOKEN_ENV, **_OAUTH_ENV}, _EXPLICIT_CONSUMER, "consumer"),
         (_OAUTH_ENV, {"access_token": "at"}, "oauth"),
+        ({**_TOKEN_ENV, **_OAUTH_ENV}, {"access_token_secret": "ats"}, "oauth"),
         ({**_TOKEN_ENV, **_CONSUMER_ENV}, {"consumer_key": "ck"}, "consumer"),
+        ({**_TOKEN_ENV, **_OAUTH_ENV}, {"consumer_secret": "cs"}, "consumer"),
     ],
     ids=[
         "nothing",
@@ -60,8 +62,10 @@ _EXPLICIT_OAUTH = {
         "explicit-token-beats-env-oauth",
         "explicit-oauth-beats-env-token",
         "explicit-consumer-beats-env-token-and-oauth",
-        "explicit-oauth-half-completed-by-env",
-        "explicit-consumer-half-completed-by-env",
+        "explicit-access-token-completed-by-env",
+        "explicit-access-secret-beats-env-token",
+        "explicit-consumer-key-completed-by-env",
+        "explicit-consumer-secret-beats-env-oauth",
     ],
 )
 def test_matches_the_client(monkeypatch, env, kwargs, expected: AuthMode):

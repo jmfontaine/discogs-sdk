@@ -17,6 +17,7 @@ from discogs_sdk import (
     DiscogsAPIError,
     DiscogsConnectionError,
     NotFoundError,
+    RateLimit,
     RequestBudgetExhaustedError,
     RequestEvent,
 )
@@ -197,7 +198,11 @@ class TestRefusal:
         self, client, respx_mock, events, sleep
     ):
         route = respx_mock.get("/releases/352665").mock(
-            side_effect=_answers(503, 503, 200)
+            side_effect=[
+                respx.MockResponse(503),
+                respx.MockResponse(503, headers=RATE_HEADERS),
+                respx.MockResponse(200, json=make_release()),
+            ]
         )
 
         with (
@@ -214,6 +219,7 @@ class TestRefusal:
         # The wait before the second attempt only: the refused third gets none.
         assert sleep.call_count == 1
         [event] = events
+        assert event.ratelimit == exc.__cause__.ratelimit == RateLimit(60, 1, 59)
         assert (event.source, event.status_code, event.attempts, event.error) == (
             "network",
             503,

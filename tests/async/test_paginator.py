@@ -975,6 +975,7 @@ class TestNextLinkOrigin:
             (f"{BASE_URL}/../steal", "/steal"),
             (f"{PROXY}/discogs/../steal", "/steal"),
             (f"{BASE_URL}/./releases?page=2", "/releases?page=2"),
+            (f"{PROXY}/./discogs/releases?page=2", "/releases?page=2"),
             # The query string is passed through untouched.
             (
                 f"{BASE_URL}/releases?q=a%2Bb&empty=&page=2",
