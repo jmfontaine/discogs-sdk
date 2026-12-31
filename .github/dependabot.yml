@@ -12,6 +12,9 @@ updates:
     # Update uv.lock only, never the requirements in pyproject.toml: those are
     # the floors the published package declares, and they move by hand.
     versioning-strategy: "lockfile-only"
+    groups:
+      development-tools:
+        patterns: ["ruff", "ty", "pyproject-fmt"]
     schedule:
       interval: "weekly"
     commit-message:
