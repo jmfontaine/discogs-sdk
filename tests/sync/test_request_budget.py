@@ -227,6 +227,27 @@ class TestRefusal:
             "RequestBudgetExhaustedError",
         )
 
+    @pytest.mark.parametrize("last_status", [503, None], ids=["no-headers", "offline"])
+    def test_a_refused_retry_never_reports_an_earlier_attempts_quota(
+        self, client, respx_mock, events, sleep, last_status
+    ):
+        last = (
+            respx.MockResponse(last_status)
+            if last_status is not None
+            else httpx2.ConnectError("offline")
+        )
+        respx_mock.get("/releases/352665").mock(
+            side_effect=[respx.MockResponse(503, headers=RATE_HEADERS), last]
+        )
+
+        with client.request_budget(2), pytest.raises(RequestBudgetExhaustedError):
+            _ = client.releases.get(352665).title
+
+        [event] = events
+        assert (event.attempts, event.status_code) == (2, last_status)
+        assert client.ratelimit == RateLimit(60, 1, 59)
+        assert event.ratelimit is None
+
     def test_a_refused_retry_after_a_failed_connection_keeps_its_cause(
         self, client, respx_mock, events, sleep
     ):
