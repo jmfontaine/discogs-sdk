@@ -39,7 +39,18 @@ jobs:
           # race to reserve it, which logs a warning in whichever loses.
           cache-suffix: ${{ github.job }}
       - name: Install dependencies
-        run: uv sync --locked --all-groups
+        id: tools
+        run: |
+          uv sync --locked --all-groups
+          echo "image=$ImageOS" >> "$GITHUB_OUTPUT"
+          echo "pre-commit=$(uv run pre-commit --version)" >> "$GITHUB_OUTPUT"
+      - name: Cache pre-commit environments
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          # Hook environments depend on the interpreter and pre-commit, not
+          # on unrelated package updates in uv.lock.
+          key: hooks-${{ steps.tools.outputs.image }}-${{ runner.arch }}-${{ steps.tools.outputs.pre-commit }}-${{ hashFiles('.python-version', '.pre-commit-config.yaml') }}
       - name: Run the pre-commit checks
         # The one list of fast checks, shared with `just qa` and the git hooks.
         # Hooks that fix files fail here when they change something, and the
