@@ -48,6 +48,7 @@ dev = [
   # release) uses the `ast.Str` alias removed in Python 3.14. Restore it as a
   # normal dev dependency once the tool runs on current Python.
   "deptry>=0.24",
+  "mutmut>=3.10",
   "pre-commit>=4.4",
   "pyproject-fmt>=2.16.1",
   "pyright>=1.1.408",
@@ -130,6 +131,20 @@ run.source = [ "discogs_sdk" ]
 run.branch = true
 report.skip_empty = true
 report.show_missing = true
+
+[tool.mutmut]
+source_paths = [ "src/" ]
+only_mutate = [ "src/discogs_sdk/_base_client.py", "src/discogs_sdk/_budget.py" ]
+# Exercise shared code through both clients. Generator checks would detect a
+# changed source file without testing any of its behaviour.
+pytest_add_cli_args_test_selection = [
+  "tests/async",
+  "tests/sync",
+  "tests/test_base_client.py",
+  "tests/test_exceptions.py",
+  "tests/test_resolve_auth_mode.py",
+]
+pytest_add_cli_args = [ "--no-cov", "-p", "no:cacheprovider" ]
 
 [tool.deadcode]
 # The generated member declarations exist purely for type checkers.

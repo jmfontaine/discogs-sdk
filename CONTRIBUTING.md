@@ -75,6 +75,11 @@ just generate-skill-refs   # Copy docs pages into the agent skill's references/
 just endpoints-coverage    # Check the SDK's endpoints and the documented payloads against reference/discogs_api/
 just update-api-docs       # Compare reference/discogs_api/ with the official reference (--diff, --check, --write)
 
+# Local mutation audit (not part of just qa or CI)
+just mutation-test         # Test mutations in the shared base client and request budgets
+just mutation-results      # List mutations not killed, including those not yet checked
+just mutation-show NAME    # Show the diff for one mutation
+
 # Against the live Discogs API (not part of pull request CI)
 just test-integration      # Authenticated integration tests (needs DISCOGS_TOKEN)
 just verify-oauth          # Walk through the OAuth flow interactively
@@ -170,6 +175,21 @@ To run the full check without replacing your development environment:
 ```bash
 uv run --isolated --locked --python 3.15 pytest --cov --cov-fail-under=100
 ```
+
+### Mutation testing
+
+After `just setup`, run `just mutation-test` to check whether the sync and async tests detect small changes to
+`_budget.py` and `_base_client.py`. To narrow a run, pass a quoted pattern, for example
+`just mutation-test 'discogs_sdk._budget.*'`. [mutmut](https://mutmut.readthedocs.io/) reuses results in the ignored
+`mutants/` directory. Remove that directory for a fresh audit.
+
+Run `just mutation-results`, then `just mutation-show NAME` with a name from the list. A survivor means the selected
+tests still passed. Check whether the change affects callers before adding an assertion. Not every change is a bug,
+and mutmut does not generate mutations for every function.
+
+Use the recipe rather than running `mutmut run` directly. It starts the workers without inherited credentials and
+blocks network access on macOS (`sandbox-exec`) and Linux (`unshare` with user and network namespaces). If the
+system cannot provide isolation, the run stops. The audit is local only and has no score threshold.
 
 ### Integration tests
 
