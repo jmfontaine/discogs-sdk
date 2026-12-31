@@ -277,9 +277,18 @@ async def test_concurrent_limits_and_nested_restoration(cache_clock, respx_mock)
     assert not respx_mock.calls
 
 
-@pytest.mark.parametrize("seconds", [-1, float("inf"), float("nan")])
-async def test_invalid_limit(seconds):
+@pytest.mark.parametrize(
+    ("seconds", "error"),
+    [
+        (True, TypeError),
+        ("60", TypeError),
+        (-1, ValueError),
+        (float("inf"), ValueError),
+        (float("nan"), ValueError),
+    ],
+)
+async def test_invalid_limit(seconds, error):
     async with AsyncDiscogs(token="t") as client:
-        with pytest.raises(ValueError, match="seconds"):
+        with pytest.raises(error, match="seconds"):
             async with client.cache_max_age(seconds):
                 pytest.fail("accepted invalid age")

@@ -876,6 +876,33 @@ class TestSQLiteCacheSharedFence:
     """SQLite caches on one database file share a clear fence, whatever path
     names it; caches on other files do not."""
 
+    def test_after_fork_new_connections_ignore_parent_locks(self, tmp_path):
+        # Run the child callback here, not os.fork() in a threaded test runner.
+        # Restore both process-wide objects when the simulated child exits.
+        parent = SQLiteCache(ttl=60, cache_dir=tmp_path)
+        try:
+            _cache.bind_fence(parent)
+            with (
+                patch.object(_cache, "_SHARED_FENCES", _cache._SHARED_FENCES.copy()),
+                patch.object(_cache, "_SHARED_FENCES_LOCK", threading.Lock()),
+                _cache._SHARED_FENCES_LOCK,
+                parent._clear_fence.lock,
+            ):
+                _cache._forget_shared_fences()
+                # Check before taking either lock so a regression cannot hang.
+                assert not _cache._SHARED_FENCES_LOCK.locked()
+                child = SQLiteCache(ttl=60, cache_dir=tmp_path)
+                try:
+                    _cache.bind_fence(child)
+                    assert not child._clear_fence.lock.locked()
+                    _cache.clear_fenced(child)
+                    assert _cache.clear_generation(child) == 1
+                    assert _cache.clear_generation(parent) == 0
+                finally:
+                    child.close()
+        finally:
+            parent.close()
+
     def test_same_directory(self, tmp_path):
         _assert_clear_stops_store(
             SQLiteCache(ttl=60, cache_dir=tmp_path),
