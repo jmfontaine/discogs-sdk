@@ -562,13 +562,16 @@ class TestNon2xxIsNeverASuccess:
 
         self._assert_raised(exc_info.value, events, 302, "GET")
 
-    async def test_304_on_an_export_status_raises(self, client, respx_mock, events):
-        respx_mock.get("/inventory/export/52").respond(304)
+    @pytest.mark.parametrize("status", [300, 304])
+    async def test_3xx_on_an_export_status_raises(
+        self, client, respx_mock, events, status
+    ):
+        respx_mock.get("/inventory/export/52").respond(status)
 
         with pytest.raises(DiscogsAPIError) as exc_info:
             await client.exports.get(52)
 
-        self._assert_raised(exc_info.value, events, 304, "GET")
+        self._assert_raised(exc_info.value, events, status, "GET")
 
     async def test_304_on_an_upload_status_raises(self, client, respx_mock, events):
         respx_mock.get("/inventory/upload/52").respond(304)

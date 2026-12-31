@@ -75,8 +75,8 @@ class TestBuildUrl:
         assert c._build_url("/releases/1") == "https://api.discogs.com/releases/1"
 
     def test_custom_base_url(self):
-        c = BaseClient(token="t", base_url="https://custom.api.com")
-        assert c._build_url("/foo") == "https://custom.api.com/foo"
+        c = BaseClient(token="t", base_url="https://custom.api.com/apiX/")
+        assert c._build_url("/foo") == "https://custom.api.com/apiX/foo"
 
 
 class TestBuildHeaders:
@@ -159,6 +159,19 @@ class TestBuildHeaders:
         assert c._uses_oauth is False
 
 
+def test_consumer_cache_keys_isolate_each_credential_and_anonymous_requests():
+    def key(**credentials):
+        client = BaseClient(**credentials)
+        return client._build_cache_key(
+            "GET", client._build_url("/releases/352665"), "application/json"
+        )
+
+    original = key(consumer_key="ck", consumer_secret="cs")
+    assert original != key(consumer_key="other", consumer_secret="cs")
+    assert original != key(consumer_key="ck", consumer_secret="other")
+    assert original != key()
+
+
 class TestTokenResolution:
     def test_explicit_token(self):
         c = BaseClient(token="explicit")
@@ -229,6 +242,7 @@ class TestBuildOAuthHeader:
     def test_omits_token_when_empty(self):
         header = build_oauth_header(consumer_key="ck", consumer_secret="cs")
         assert "oauth_token" not in header
+        assert "oauth_verifier" not in header
 
     def test_includes_verifier(self):
         header = build_oauth_header(
@@ -276,6 +290,12 @@ class TestBuildOAuthHeader:
         assert unquote(consumer_part) == "s&e%c"
         assert unquote(token_part) == "x y"
 
+    def test_slashes_are_encoded_in_both_secrets_before_joining(self):
+        header = build_oauth_header(
+            consumer_key="k", consumer_secret="a/b", token="t", token_secret="c/d"
+        )
+        assert self._signature(header) == "a%252Fb%26c%252Fd"
+
 
 class TestMaybeRaise:
     def test_2xx_passes(self):
@@ -300,7 +320,7 @@ class TestMaybeRaise:
     def test_unknown_3xx_status_is_still_named(self):
         with pytest.raises(DiscogsAPIError) as exc_info:
             maybe_raise(399, "")
-        assert str(exc_info.value).startswith("399: Unexpected status 399 (")
+        assert "399 (unknown status)" in str(exc_info.value)
 
     def test_401_raises_authentication_error(self):
         with pytest.raises(AuthenticationError) as exc_info:
@@ -386,6 +406,20 @@ class TestRaiseForResponse:
         assert exc_info.value.status_code == status
         assert exc_info.value.response_body == body
 
+    def test_invalid_utf8_after_charset_failure_keeps_the_readable_text(
+        self, respx_mock
+    ):
+        url = "https://api.discogs.com/releases/352665"
+        respx_mock.get("/releases/352665").respond(
+            502,
+            content=b"bad \xff gateway",
+            headers={"Content-Type": "text/plain; charset=base64"},
+        )
+        with httpx2.Client() as client, pytest.raises(DiscogsAPIError) as error:
+            raise_for_response(client.get(url))
+        assert error.value.status_code == 502
+        assert error.value.response_body == "bad \ufffd gateway"
+
     @pytest.mark.parametrize("status", [302, 500])
     @pytest.mark.parametrize("charset", ["utf-16", "base64"])
     def test_body_its_charset_cannot_decode_is_read_as_utf8(self, status, charset):
@@ -458,6 +492,24 @@ class TestErrorMessage:
         assert exc_info.value.retry_after == "30"
         assert exc_info.value.status_code == 429
         assert exc_info.value.response_body == body
+
+
+def test_pacing_wait_reaches_zero_at_the_deadline_and_stays_there(
+    monkeypatch, respx_mock
+):
+    now = 100.0
+    monkeypatch.setattr("discogs_sdk._base_client._clock", lambda: now)
+    client = BaseClient(token="t", pace_requests=True)
+    respx_mock.get("/releases/352665").respond(429, headers={"Retry-After": "2"})
+    with httpx2.Client() as http:
+        client._note_allowance(http.get(client._build_url("/releases/352665")))
+
+    now += 1
+    assert client._pacing_wait() == 1
+    now += 1
+    assert client._pacing_wait() == 0
+    now += 1
+    assert client._pacing_wait() == 0
 
 
 class TestRetryDelay:
@@ -556,6 +608,8 @@ class TestBuildOAuthHeaderForRequest:
         assert header.startswith("OAuth ")
         assert 'oauth_consumer_key="ck"' in header
         assert 'oauth_token="at"' in header
+        assert 'oauth_signature="cs%26ats"' in header
+        assert "oauth_verifier" not in header
 
     def test_raises_when_oauth_is_not_the_selected_mode(self):
         c = BaseClient(token="t")
@@ -566,13 +620,46 @@ class TestBuildOAuthHeaderForRequest:
 class TestIncompleteCredentials:
     """An explicitly selected mode must not silently degrade to another one."""
 
-    def test_incomplete_explicit_oauth_raises(self):
-        with pytest.raises(ValueError):
-            BaseClient(access_token="at", access_token_secret="ats")
+    @pytest.mark.parametrize(
+        ("credentials", "missing"),
+        [
+            (
+                {"access_token": "at", "access_token_secret": "ats"},
+                "consumer_key, consumer_secret",
+            ),
+            (
+                {"consumer_key": "ck", "access_token": "at"},
+                "access_token_secret, consumer_secret",
+            ),
+            (
+                {
+                    "consumer_key": "ck",
+                    "consumer_secret": "cs",
+                    "access_token_secret": "ats",
+                },
+                "access_token",
+            ),
+        ],
+    )
+    def test_incomplete_explicit_oauth_names_missing_credentials(
+        self, monkeypatch, credentials, missing
+    ):
+        monkeypatch.setenv("DISCOGS_TOKEN", "unrelated")
+        with pytest.raises(ValueError, match=rf"OAuth.*\b{missing}\b.*missing"):
+            BaseClient(**credentials)
 
-    def test_incomplete_explicit_consumer_raises(self):
-        with pytest.raises(ValueError):
-            BaseClient(consumer_key="ck")
+    @pytest.mark.parametrize(
+        ("credentials", "missing"),
+        [
+            ({"consumer_key": "ck"}, "consumer_secret"),
+            ({"consumer_secret": "cs"}, "consumer_key"),
+        ],
+    )
+    def test_incomplete_explicit_consumer_names_missing_credential(
+        self, credentials, missing
+    ):
+        with pytest.raises(ValueError, match=rf"Consumer.*\b{missing}\b.*missing"):
+            BaseClient(**credentials)
 
     @pytest.mark.parametrize(
         ("credentials", "names"),

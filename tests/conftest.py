@@ -103,6 +103,15 @@ def _clean_discogs_env(monkeypatch):
         monkeypatch.delenv(var, raising=False)
 
 
+@pytest.fixture(params=["token", "oauth"])
+def identity_pair(request):
+    """Two users of the same app, distinguished only by their token."""
+    if request.param == "token":
+        return {"token": "token-a"}, {"token": "token-b"}
+    app = {"consumer_key": "ck", "consumer_secret": "cs", "access_token_secret": "ats"}
+    return {**app, "access_token": "token-a"}, {**app, "access_token": "token-b"}
+
+
 @pytest.fixture
 def cache_clock(monkeypatch):
     clock = CacheClock()

@@ -26,6 +26,7 @@ _LOCATION = "https://api.discogs.com/inventory/export/599632"
 _NO_JOB_ID = [
     pytest.param({}, id="missing"),
     pytest.param({"Location": ""}, id="empty"),
+    pytest.param({"Location": "/inventory/export/123X"}, id="non-numeric-suffix"),
     pytest.param(
         {"Location": "https://api.discogs.com/inventory/export/abc"}, id="abc"
     ),

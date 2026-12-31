@@ -124,7 +124,8 @@ class TestCustomHttpClient:
 class TestCacheIsolation:
     """Cached entries must never cross account or representation boundaries."""
 
-    def test_two_tokens_sharing_a_cache_get_their_own_identity(self):
+    def test_two_tokens_sharing_a_cache_get_their_own_identity(self, identity_pair):
+        first, second = identity_pair
         with mock_router() as router:
             route = router.get("/oauth/identity").mock(
                 side_effect=[
@@ -137,13 +138,14 @@ class TestCacheIsolation:
                 ]
             )
             cache = MemoryCache(ttl=600)
-            client_a = Discogs(token="token-a", cache=cache)
-            client_b = Discogs(token="token-b", cache=cache)
-            assert client_a.user.identity().username == "trent_reznor"
-            assert client_b.user.identity().username == "atticus_ross"
+            with (
+                Discogs(**first, cache=cache) as client_a,
+                Discogs(**second, cache=cache) as client_b,
+            ):
+                assert client_a.user.identity().username == "trent_reznor"
+                assert client_b.user.identity().username == "atticus_ross"
+                assert client_a.user.identity().username == "trent_reznor"
             assert route.call_count == 2
-            client_a.close()
-            client_b.close()
 
     def test_unauthenticated_client_cannot_read_an_authenticated_entry(self, tmp_path):
         with mock_router() as router:
@@ -1226,6 +1228,12 @@ class TestOAuthInSend:
 
 
 class TestLifecycle:
+    def test_custom_timeout_reaches_the_request(self, respx_mock):
+        route = respx_mock.get("/oauth/identity").respond(200, json=make_identity())
+        with Discogs(token="t", timeout=2.5) as client:
+            client.user.identity()
+        assert route.calls[0].request.extensions["timeout"]["read"] == 2.5
+
     def test_close_when_owns_client(self):
         client = Discogs(token="t")
         assert client._owns_client is True
