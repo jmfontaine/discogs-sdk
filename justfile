@@ -58,6 +58,19 @@ lint:
 lint-fix:
     uv run ruff check --fix
 
+# Run offline mutation tests, optionally restricted to mutant names or patterns
+[positional-arguments]
+mutation-test *mutants:
+    uv run --locked --offline bash scripts/mutation_test.sh "$@"
+
+# List mutations the tests did not catch
+mutation-results:
+    uv run --locked --offline mutmut results
+
+# Show one mutation by name
+mutation-show mutant:
+    uv run --locked --offline mutmut show {{ quote(mutant) }}
+
 # Run pre-commit on all files
 pre-commit:
     uv run pre-commit run --all-files

@@ -369,6 +369,19 @@ class TestScopes:
         assert (outer.used, inner.used) == (2, 1)
         assert route.call_count == 2
 
+    def test_the_outermost_spent_budget_refuses_the_attempt(self, client, respx_mock):
+        route = respx_mock.get("/releases/352665").respond(200, json=make_release())
+        with client.request_budget(2) as outer:
+            _ = client.releases.get(352665).title
+            with client.request_budget(1) as inner:
+                _ = client.releases.get(352665).title
+                with pytest.raises(RequestBudgetExhaustedError) as caught:
+                    _ = client.releases.get(352665).title
+
+        assert caught.value.budget is outer
+        assert (caught.value.limit, caught.value.attempts) == (2, 0)
+        assert (outer.used, inner.used, route.call_count) == (2, 1, 2)
+
     def test_a_budget_limits_only_its_own_client(self, client, respx_mock):
         route = respx_mock.get("/releases/352665").respond(200, json=make_release())
         other = Discogs(token="test-token")
@@ -533,8 +546,12 @@ class TestInterruption:
 
 class TestArguments:
     @pytest.mark.parametrize(
-        ("limit", "error"), [(-1, ValueError), (1.5, TypeError), (True, TypeError)]
+        ("limit", "error", "detail"),
+        [(-1, ValueError, "-1"), (1.5, TypeError, "float"), (True, TypeError, "bool")],
     )
-    def test_an_invalid_limit_raises(self, client, limit, error):
-        with pytest.raises(error), client.request_budget(limit):
+    def test_an_invalid_limit_raises(self, client, limit, error, detail):
+        with (
+            pytest.raises(error, match=rf"limit.*{detail}"),
+            client.request_budget(limit),
+        ):
             pass
