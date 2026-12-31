@@ -127,6 +127,7 @@ ini_options.asyncio_mode = "auto"
 
 [tool.coverage]
 run.source = [ "discogs_sdk" ]
+run.branch = true
 report.skip_empty = true
 report.show_missing = true
 

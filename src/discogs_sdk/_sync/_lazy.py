@@ -87,7 +87,7 @@ class LazyResource(Generic[_M]):
         object.__setattr__(self, "_resolved", resolved)
         return resolved
 
-    if not TYPE_CHECKING:
+    if not TYPE_CHECKING:  # pragma: no branch - always true at runtime
 
         def __getattr__(self, name: str) -> Any:
             # No data field starts with "_" (Pydantic makes such names private),

@@ -138,7 +138,7 @@ class AsyncLazyResource(Generic[_M]):
             if not task.cancelled():
                 task.exception()
 
-    if not TYPE_CHECKING:
+    if not TYPE_CHECKING:  # pragma: no branch - always true at runtime
 
         def __getattr__(self, name: str) -> Any:
             if True:  # ASYNC

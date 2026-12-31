@@ -201,6 +201,30 @@ class TestSQLiteCache:
         assert body == b'{"id":1}'
         cache.close()
 
+    def test_another_writer_upgrades_the_table_before_the_write_lock(
+        self, tmp_path, cache_clock, monkeypatch
+    ):
+        seed_legacy_row(tmp_path, "old", b"legacy", cache_clock.now + 600)
+        cache = _opened(tmp_path)
+        other = _opened(tmp_path)
+        check = cache._check_storage_time
+
+        def check_then_upgrade(db):
+            has_column = check(db)
+            if not has_column:
+                other.set("first", 200, {}, b"a")
+            return has_column
+
+        monkeypatch.setattr(cache, "_check_storage_time", check_then_upgrade)
+        try:
+            cache.set("second", 200, {}, b"b")
+            assert cache.get_with_age("old") == ((200, {}, b"legacy"), None)
+            assert cache.get_with_age("first") == ((200, {}, b"a"), 0)
+            assert other.get_with_age("second") == ((200, {}, b"b"), 0)
+        finally:
+            other.close()
+            cache.close()
+
     def test_miss_returns_none(self, tmp_path):
         cache = SQLiteCache(ttl=60, cache_dir=tmp_path)
         assert cache.get("GET:http://x/missing") is None
@@ -477,6 +501,28 @@ class TestSQLiteCacheClosed:
 
 class TestSQLiteCacheErrors:
     """A failing database degrades ``get`` to misses; ``set`` and ``clear`` raise."""
+
+    def test_rollback_failure_does_not_mask_the_store_error(
+        self, tmp_path, monkeypatch
+    ):
+        class BrokenRollback(sqlite3.Connection):
+            def rollback(self):
+                raise sqlite3.OperationalError("rollback failed")
+
+        monkeypatch.setattr(
+            sqlite3,
+            "connect",
+            functools.partial(sqlite3.connect, factory=BrokenRollback),
+        )
+        cache = _opened(tmp_path)
+        try:
+            assert cache._db is not None
+            cache._db.execute("PRAGMA query_only=ON")
+            with pytest.raises(CacheError, match="readonly database") as exc_info:
+                cache.set("key", 200, {}, b"data")
+            assert exc_info.value.operation == "store an entry"
+        finally:
+            cache.close()
 
     def test_set_while_locked_raises_and_stores_nothing(
         self, tmp_path, fast_sqlite_busy_timeout
@@ -902,6 +948,20 @@ class TestSQLiteCacheSharedFence:
                     child.close()
         finally:
             parent.close()
+
+    def test_binding_after_close_keeps_the_shared_fence(self, tmp_path):
+        reader = _opened(tmp_path)
+        writer = _opened(tmp_path)
+        generation = _cache.clear_generation(reader)
+        reader.close()
+        try:
+            _cache.bind_fence(reader)
+            _cache.clear_fenced(writer)
+            assert not _cache.store_unless_cleared(
+                reader, generation, "k", 200, {}, b"a"
+            )
+        finally:
+            writer.close()
 
     def test_same_directory(self, tmp_path):
         _assert_clear_stops_store(
