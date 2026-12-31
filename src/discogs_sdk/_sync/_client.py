@@ -454,7 +454,10 @@ class Discogs(BaseClient):
         in_flight = False
         t0 = 0.0
         try:
-            for attempt in range(self.max_retries + 1):
+            # A callback may change the limit for later calls. The loop and
+            # both retry decisions must agree on this call's last attempt.
+            max_retries = self.max_retries
+            for attempt in range(max_retries + 1):
                 # One wait covers both the retry delay and the pacing window. The
                 # window is checked again after each wait, since a response to
                 # another call may have extended it meanwhile; the retry delay is
@@ -531,7 +534,7 @@ class Discogs(BaseClient):
                     in_flight = False
                     elapsed_ms = (time.monotonic() - t0) * 1000
                     failure = connection_error(exc)
-                    if attempt == self.max_retries or not may_retry_transport_error(
+                    if attempt == max_retries or not may_retry_transport_error(
                         method, exc
                     ):
                         logger.debug(
@@ -570,7 +573,7 @@ class Discogs(BaseClient):
                         method,
                         url,
                         attempt + 2,
-                        self.max_retries + 1,
+                        max_retries + 1,
                         elapsed_ms,
                         delay,
                     )
@@ -592,7 +595,7 @@ class Discogs(BaseClient):
                 retry_after = response.headers.get("Retry-After")
                 retryable = (
                     may_retry_status(method, response.status_code)
-                    and attempt < self.max_retries
+                    and attempt < max_retries
                 )
                 if retryable:
                     server_wait = parse_retry_after(retry_after)
@@ -618,7 +621,7 @@ class Discogs(BaseClient):
                         method,
                         url,
                         attempt + 2,
-                        self.max_retries + 1,
+                        max_retries + 1,
                         response.status_code,
                         delay,
                     )
@@ -726,7 +729,9 @@ class Discogs(BaseClient):
                 # so map failures here, before any endpoint parses the body.
                 raise_for_response(response)
                 return response if parse is None else parsed
-            raise AssertionError("unreachable")
+            # Only an empty range gets here: the caller assigned a negative
+            # limit after construction. No attempt was sent.
+            raise ValueError("max_retries must be >= 0")
         except BaseException as exc:
             # A call ended any other way (cancelled, interrupted, or by an
             # exception the SDK does not handle) after spending attempts from a

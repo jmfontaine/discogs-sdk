@@ -79,10 +79,8 @@ jobs:
       - name: Run tests
         # Enforce the same floor before and after merging. Main and release
         # pushes also report coverage on the other supported interpreters.
-        # Keep --cov-precision: the default rounds 98.99% up to 99% before
-        # comparing it with the floor.
         run: >-
-          uv run pytest ${{ matrix.python-version == '3.15' && '--cov --cov-precision=4 --cov-fail-under=99'
+          uv run pytest ${{ matrix.python-version == '3.15' && '--cov --cov-fail-under=100'
           || github.event_name == 'pull_request' && '--no-cov' || '--cov' }}
 
   lowest:
