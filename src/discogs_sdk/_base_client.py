@@ -277,7 +277,7 @@ def failed_request_url(exc: httpx2.RequestError, fallback: str) -> str:
     """The fully resolved URL of the request *exc* ended, else *fallback*."""
     try:
         return str(exc.request.url)
-    except RuntimeError:  # pragma: no cover - httpx2 attaches it to send errors
+    except RuntimeError:
         return fallback
 
 
