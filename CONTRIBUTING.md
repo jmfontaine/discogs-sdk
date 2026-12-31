@@ -77,7 +77,7 @@ just update-api-docs       # Compare reference/discogs_api/ with the official re
 
 # Local mutation audit (not part of just qa or CI)
 just mutation-test         # Test mutations in the shared base client and request budgets
-just mutation-results      # List mutations not killed by the tests
+just mutation-results      # List mutations not killed, including those not yet checked
 just mutation-show NAME    # Show the diff for one mutation
 
 # Against the live Discogs API (not part of pull request CI)

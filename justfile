@@ -63,7 +63,7 @@ lint-fix:
 mutation-test *mutants:
     uv run --locked --offline bash scripts/mutation_test.sh "$@"
 
-# List mutations the tests did not catch
+# List mutations not killed, including those not yet checked
 mutation-results:
     uv run --locked --offline mutmut results
 
