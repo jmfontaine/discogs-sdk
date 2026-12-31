@@ -160,7 +160,7 @@ def _forget_shared_fences() -> None:
     _SHARED_FENCES_LOCK = threading.Lock()
 
 
-if hasattr(os, "register_at_fork"):
+if hasattr(os, "register_at_fork"):  # pragma: no branch - platform dependent
     os.register_at_fork(after_in_child=_forget_shared_fences)
 
 
@@ -627,8 +627,8 @@ class SQLiteCache(_TimedCache):
     def _rollback(db: sqlite3.Connection) -> None:
         try:
             db.rollback()
-        except sqlite3.Error:  # pragma: no cover - the original error is reported
-            pass
+        except sqlite3.Error:
+            pass  # Preserve the original failure.
 
     def _check_storage_time(self, db: sqlite3.Connection) -> bool:
         # A read-only legacy file stays usable. Until the column exists another

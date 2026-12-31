@@ -15,6 +15,7 @@ from discogs_sdk._base_client import (
     USER_AGENT,
     BaseClient,
     build_oauth_header,
+    failed_request_url,
     maybe_raise,
     omit_falsy,
     omit_none,
@@ -399,6 +400,14 @@ class TestRaiseForResponse:
             raise_for_response(response)
         assert exc_info.value.status_code == status
         assert exc_info.value.response_body == "Moved"
+
+
+def test_failed_request_url_uses_the_fallback_only_without_a_request():
+    url = "https://api.discogs.com/releases/352665"
+    request = httpx2.Request("GET", url, params={"curr_abbr": "USD"})
+    error = httpx2.ConnectError("offline", request=request)
+    assert failed_request_url(error, url) == f"{url}?curr_abbr=USD"
+    assert failed_request_url(httpx2.ConnectError("offline"), url) == url
 
 
 class TestErrorMessage:

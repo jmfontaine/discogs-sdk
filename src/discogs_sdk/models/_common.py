@@ -160,7 +160,7 @@ class SDKModel(BaseModel):
                 del extra[name]
         return self
 
-    if not TYPE_CHECKING:
+    if not TYPE_CHECKING:  # pragma: no branch - always true at runtime
         # Resolves API-name aliases (``release.extraartists``) at runtime only.
         # Like pydantic's own ``BaseModel.__getattr__``, it stays hidden from type
         # checkers so that a misspelled attribute is a static error, not ``Any``.

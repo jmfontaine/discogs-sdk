@@ -163,6 +163,14 @@ just test tests/async/test_releases.py -k test_get_resolves_to_release # Single 
 Unit tests use [respx](https://github.com/lundberg/respx) to mock HTTP at the transport level. They never hit the
 network.
 
+CI requires 100% statement and branch coverage of `discogs_sdk` on Python 3.15, including the generated sync client.
+`just test` reports missing lines and branches without enforcing the threshold, so you can run a single test file.
+To run the full check without replacing your development environment:
+
+```bash
+uv run --isolated --locked --python 3.15 pytest --cov --cov-fail-under=100
+```
+
 ### Integration tests
 
 Integration tests run against the real Discogs API, which rejects every request without credentials. They are excluded
